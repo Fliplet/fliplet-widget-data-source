@@ -22,6 +22,8 @@ var preconfiguredRules = Fliplet.Registry.get('preconfigured-rules');
 var currentDataSource;
 var currentDataSourceId;
 var currentDataSourceType;
+// The name as stored, so a settings save only sends a name the user edited
+var currentDataSourceName;
 // eslint-disable-next-line no-unused-vars
 var currentDataSourceDefinition;
 
@@ -289,6 +291,7 @@ function fetchCurrentDataSourceDetails() {
 
   return Fliplet.DataSources.getById(currentDataSourceId, { cache: false }).then(function(dataSource) {
     $settings.find('#id').html(dataSource.id);
+    currentDataSourceName = dataSource.name;
     $settings.find('[name="name"]').val(dataSource.name);
 
     $('#bundle-online').prop('checked', dataSource.bundle === false);
@@ -1726,7 +1729,8 @@ $('#app')
   .on('submit', 'form[data-settings]', function(event) {
     event.preventDefault();
 
-    var name = $settings.find('#name').val().trim();
+    var rawName = $settings.find('#name').val();
+    var name = rawName.trim();
 
     if (!name) {
       $settings.find('#name').parents(':eq(1)').addClass('has-error');
@@ -1798,16 +1802,28 @@ $('#app')
       return;
     }
 
-    Fliplet.DataSources.update({
+    var changes = {
       id: currentDataSourceId,
-      name: name,
       bundle: bundle,
       definition: definition,
       hooks: hooks
-    })
+    };
+
+    // DEV-3013: an unedited name is left out, so saving settings never renames
+    // a source whose stored name has surrounding spaces
+    var nameChanged = rawName !== currentDataSourceName;
+
+    if (nameChanged) {
+      changes.name = name;
+    }
+
+    Fliplet.DataSources.update(changes)
       .then(function() {
-        // Update name on UI
-        $('.editing-data-source-name').text(name);
+        if (nameChanged) {
+          currentDataSourceName = name;
+          $settings.find('#name').val(name);
+          $('.editing-data-source-name').text(name);
+        }
 
         // Return to parent widget if in overlay
         if (widgetData.context === 'overlay') {
