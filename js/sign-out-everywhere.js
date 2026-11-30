@@ -156,15 +156,16 @@ var SignOutEverywhere = (function() {
   /**
    * The columns that name the user in the confirmation.
    *
-   * DEV-2625 FUNC-006: this used to be the first of `definition.login.columns`.
-   * That order is a convention only - sign-in sorts the columns - so a source
-   * listed as ['PIN', 'Username'] named every user by their PIN, and two users
-   * who share it looked the same. The API matches a session on every login
-   * column that is not a secret (routes/v1/apps-sessions.js
-   * getIdentityColumns), so the confirmation shows those same columns.
+   * DEV-2625 FUNC-006: two users who share the shown value (a source listed
+   * as ['PIN', 'Username'] names users by their PIN) are told apart by the
+   * entry ID the confirmation shows next to it, not by adding columns here.
+   * Only the first login column that is not known to be secret is shown: a
+   * plaintext password cannot be told apart from an identity column, and in
+   * the documented ['Email', 'Password'] order every column after the first
+   * may be one.
    * @param {Object} definition - Data source definition
    * @param {Array} [hooks] - Data source hooks
-   * @returns {Array} Column names, empty when there are none to show
+   * @returns {Array} The column name, empty when there is none to show
    */
   function getLabelColumns(definition, hooks) {
     if (!isLoginDataSource(definition)) {
@@ -187,11 +188,10 @@ var SignOutEverywhere = (function() {
 
     var columns = definition.login && definition.login.columns;
 
-    return (Array.isArray(columns) ? columns : []).filter(function(column, index, list) {
+    return (Array.isArray(columns) ? columns : []).filter(function(column) {
       return typeof column === 'string' && column
-        && secrets.indexOf(column) === -1
-        && list.indexOf(column) === index;
-    });
+        && secrets.indexOf(column) === -1;
+    }).slice(0, 1);
   }
 
   /**

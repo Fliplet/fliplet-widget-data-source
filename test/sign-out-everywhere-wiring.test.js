@@ -493,8 +493,9 @@ describe('Sign out everywhere, wired to the grid', function() {
       var confirm = page.calls.filter(function(call) { return call.type === 'confirm'; });
 
       expect(confirm).toHaveLength(2);
-      expect(confirm[0].message.indexOf('Sign <strong>4417 · ann@example.com</strong> (entry ID <strong>501</strong>) out') === 0).toBe(true);
-      expect(confirm[1].message.indexOf('Sign <strong>4417 · bob@example.com</strong> (entry ID <strong>502</strong>) out') === 0).toBe(true);
+      // Both show the shared value; the entry ID is what tells them apart
+      expect(confirm[0].message.indexOf('Sign <strong>4417</strong> (entry ID <strong>501</strong>) out') === 0).toBe(true);
+      expect(confirm[1].message.indexOf('Sign <strong>4417</strong> (entry ID <strong>502</strong>) out') === 0).toBe(true);
     });
   });
 

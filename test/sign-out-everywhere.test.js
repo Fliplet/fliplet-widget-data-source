@@ -89,9 +89,10 @@ describe('SignOutEverywhere.getLabelColumns', function() {
     expect(SignOutEverywhere.getLabelColumns(emailLogin)).toEqual(['Email']);
   });
 
-  it('names a columns login by every login column, in either order (FUNC-006)', function() {
-    expect(SignOutEverywhere.getLabelColumns(columnsLogin)).toEqual(['Username', 'Email']);
-    expect(SignOutEverywhere.getLabelColumns({ login: { columns: ['PIN', 'Username'] } })).toEqual(['PIN', 'Username']);
+  it('names a columns login by its first login column only', function() {
+    expect(SignOutEverywhere.getLabelColumns(columnsLogin)).toEqual(['Username']);
+    expect(SignOutEverywhere.getLabelColumns({ login: { columns: ['PIN', 'Username'] } })).toEqual(['PIN']);
+    expect(SignOutEverywhere.getLabelColumns({ login: { columns: ['Email', 'Password'] } })).toEqual(['Email']);
   });
 
   it('leaves out a column a hook hashes', function() {
@@ -106,7 +107,7 @@ describe('SignOutEverywhere.getLabelColumns', function() {
   it('leaves out the email-validation password column', function() {
     var definition = {
       validation: { email: { passwordColumn: 'Secret' } },
-      login: { columns: ['Secret', 'Username', 'Username'] }
+      login: { columns: ['Secret', 'Username', 'Email'] }
     };
 
     expect(SignOutEverywhere.getLabelColumns(definition)).toEqual(['Username']);
@@ -349,6 +350,20 @@ describe('SignOutEverywhere.run', function() {
     return run(Fliplet, { userLabel: '<img src=x onerror=1>' }).then(function() {
       expect(Fliplet.calls.confirm[0].message.indexOf('<img')).toBe(-1);
       expect(Fliplet.calls.confirm[0].message.indexOf('&lt;img src=x onerror=1&gt;') > -1).toBe(true);
+    });
+  });
+
+  it('keeps a plaintext password out of the confirmation for an [identity, secret] source', function() {
+    var Fliplet = stubFliplet({ response: { sessionsEnded: 0, complete: true } });
+    var row = { Email: 'alice@example.com', Password: 'hunter2' };
+    var columns = SignOutEverywhere.getLabelColumns({ login: { columns: ['Email', 'Password'] } });
+    var userLabel = SignOutEverywhere.getUserLabel(columns, function(column) {
+      return row[column];
+    });
+
+    return run(Fliplet, { userLabel: userLabel }).then(function() {
+      expect(Fliplet.calls.confirm[0].message.indexOf('Sign <strong>alice@example.com</strong> (entry ID <strong>345</strong>) out') === 0).toBe(true);
+      expect(Fliplet.calls.confirm[0].message.indexOf('hunter2')).toBe(-1);
     });
   });
 
