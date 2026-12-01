@@ -54,6 +54,11 @@ function FakeGrid(element, settings) {
     return data ? data[col] : undefined;
   };
 
+  // As 0.38 does with rowHeaders: true: the number drawn next to a visual row
+  grid.getRowHeader = function(row) {
+    return row + 1;
+  };
+
   grid.getSelected = function() {
     return grid.selected;
   };
@@ -468,7 +473,9 @@ describe('Sign out everywhere, wired to the grid', function() {
       expect(request).toHaveLength(1);
       expect(request[0].url).toBe('v1/apps/12/sessions/revoke');
       expect(JSON.stringify(request[0].data)).toBe(JSON.stringify({ dataSourceId: 34, entryId: 502 }));
-      expect(confirm[0].message.indexOf('<strong>bob@example.com</strong>') > -1).toBe(true);
+      // Named by the number drawn next to the row on screen
+      expect(confirm[0].message.indexOf('Sign the user in row <strong>2</strong> out') === 0).toBe(true);
+      expect(confirm[0].message.indexOf('bob@example.com')).toBe(-1);
     });
   });
 
@@ -493,28 +500,29 @@ describe('Sign out everywhere, wired to the grid', function() {
       var confirm = page.calls.filter(function(call) { return call.type === 'confirm'; });
 
       expect(confirm).toHaveLength(2);
-      // Both show the shared value; the entry ID is what tells them apart
-      expect(confirm[0].message.indexOf('Sign <strong>4417</strong> (entry ID <strong>501</strong>) out') === 0).toBe(true);
-      expect(confirm[1].message.indexOf('Sign <strong>4417</strong> (entry ID <strong>502</strong>) out') === 0).toBe(true);
+      // Each names the row number the grid shows, not the shared value
+      expect(confirm[0].message.indexOf('Sign the user in row <strong>2</strong> out') === 0).toBe(true);
+      expect(confirm[1].message.indexOf('Sign the user in row <strong>3</strong> out') === 0).toBe(true);
+      expect(confirm[0].message.indexOf('4417')).toBe(-1);
+      expect(confirm[1].message.indexOf('4417')).toBe(-1);
     });
   });
 
-  it('does not show a hashed login column in the confirmation', function() {
-    page.loadDetails({
-      id: 34,
-      appId: 12,
-      apps: [],
-      definition: { login: { columns: ['Name', 'Email'] } },
-      hooks: [{ type: 'operations', payload: { Name: ['hash'] } }]
-    });
+  it('does not show a plaintext password listed first among the login columns', function() {
+    // No hash hook and no email-validation password column to mark it secret
+    page.loadDetails({ id: 34, appId: 12, apps: [], definition: { login: { columns: ['Name', 'Email'] } } });
 
-    page.openGrid(rows).select(2, 0, 2, 0);
+    page.openGrid([
+      { id: 501, data: { Email: 'ann@example.com', Name: 'hunter2' } }
+    ]).select(1, 0, 1, 0);
     page.click();
 
     return flush().then(function() {
       var confirm = page.calls.filter(function(call) { return call.type === 'confirm'; });
 
-      expect(confirm[0].message.indexOf('Sign <strong>bob@example.com</strong> (entry ID <strong>502</strong>) out') === 0).toBe(true);
+      expect(confirm).toHaveLength(1);
+      expect(confirm[0].message.indexOf('hunter2')).toBe(-1);
+      expect(confirm[0].message.indexOf('ann@example.com')).toBe(-1);
     });
   });
 

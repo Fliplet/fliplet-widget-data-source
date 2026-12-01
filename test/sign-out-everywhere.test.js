@@ -84,56 +84,6 @@ describe('SignOutEverywhere.isLoginDataSource', function() {
 
 });
 
-describe('SignOutEverywhere.getLabelColumns', function() {
-  it('names an email login by its match column', function() {
-    expect(SignOutEverywhere.getLabelColumns(emailLogin)).toEqual(['Email']);
-  });
-
-  it('names a columns login by its first login column only', function() {
-    expect(SignOutEverywhere.getLabelColumns(columnsLogin)).toEqual(['Username']);
-    expect(SignOutEverywhere.getLabelColumns({ login: { columns: ['PIN', 'Username'] } })).toEqual(['PIN']);
-    expect(SignOutEverywhere.getLabelColumns({ login: { columns: ['Email', 'Password'] } })).toEqual(['Email']);
-  });
-
-  it('leaves out a column a hook hashes', function() {
-    var hooks = [
-      { type: 'operations', payload: { Password: ['hash'] } },
-      { type: 'other', payload: { Username: ['hash'] } }
-    ];
-
-    expect(SignOutEverywhere.getLabelColumns({ login: { columns: ['Password', 'Username'] } }, hooks)).toEqual(['Username']);
-  });
-
-  it('leaves out the email-validation password column', function() {
-    var definition = {
-      validation: { email: { passwordColumn: 'Secret' } },
-      login: { columns: ['Secret', 'Username', 'Email'] }
-    };
-
-    expect(SignOutEverywhere.getLabelColumns(definition)).toEqual(['Username']);
-  });
-
-  it('names nothing for a data source that is not a login store', function() {
-    expect(SignOutEverywhere.getLabelColumns({})).toEqual([]);
-    expect(SignOutEverywhere.getLabelColumns()).toEqual([]);
-  });
-});
-
-describe('SignOutEverywhere.getUserLabel', function() {
-  it('joins the row values that are set', function() {
-    var row = { PIN: 4417, Username: ' alice ', Email: '' };
-
-    expect(SignOutEverywhere.getUserLabel(['PIN', 'Username', 'Email', 'Missing'], function(column) {
-      return row[column];
-    })).toBe('4417 · alice');
-  });
-
-  it('gives an empty label when nothing is set', function() {
-    expect(SignOutEverywhere.getUserLabel(['PIN'], function() { return null; })).toBe('');
-    expect(SignOutEverywhere.getUserLabel([], function() { return 'x'; })).toBe('');
-  });
-});
-
 describe('SignOutEverywhere.findAppsUsing', function() {
   function stubList(list, error) {
     var calls = [];
@@ -330,9 +280,9 @@ describe('SignOutEverywhere.run', function() {
   it('asks first, then ends the sessions of the selected entry in the app', function() {
     var Fliplet = stubFliplet({ response: { sessionsEnded: 2, complete: true } });
 
-    return run(Fliplet, { userLabel: 'jane@example.com' }).then(function(response) {
+    return run(Fliplet, { rowNumber: 7 }).then(function(response) {
       expect(Fliplet.calls.confirm).toHaveLength(1);
-      expect(Fliplet.calls.confirm[0].message.indexOf('Sign <strong>jane@example.com</strong> (entry ID <strong>345</strong>) out') === 0).toBe(true);
+      expect(Fliplet.calls.confirm[0].message.indexOf('Sign the user in row <strong>7</strong> out') === 0).toBe(true);
       expect(Fliplet.calls.request).toEqual([{
         method: 'POST',
         url: 'v1/apps/12/sessions/revoke',
@@ -344,34 +294,21 @@ describe('SignOutEverywhere.run', function() {
     });
   });
 
-  it('escapes the login value it shows in the confirmation', function() {
+  it('escapes the row number it shows in the confirmation', function() {
     var Fliplet = stubFliplet({ response: { sessionsEnded: 0, complete: true } });
 
-    return run(Fliplet, { userLabel: '<img src=x onerror=1>' }).then(function() {
+    return run(Fliplet, { rowNumber: '<img src=x onerror=1>' }).then(function() {
       expect(Fliplet.calls.confirm[0].message.indexOf('<img')).toBe(-1);
       expect(Fliplet.calls.confirm[0].message.indexOf('&lt;img src=x onerror=1&gt;') > -1).toBe(true);
     });
   });
 
-  it('keeps a plaintext password out of the confirmation for an [identity, secret] source', function() {
-    var Fliplet = stubFliplet({ response: { sessionsEnded: 0, complete: true } });
-    var row = { Email: 'alice@example.com', Password: 'hunter2' };
-    var columns = SignOutEverywhere.getLabelColumns({ login: { columns: ['Email', 'Password'] } });
-    var userLabel = SignOutEverywhere.getUserLabel(columns, function(column) {
-      return row[column];
-    });
-
-    return run(Fliplet, { userLabel: userLabel }).then(function() {
-      expect(Fliplet.calls.confirm[0].message.indexOf('Sign <strong>alice@example.com</strong> (entry ID <strong>345</strong>) out') === 0).toBe(true);
-      expect(Fliplet.calls.confirm[0].message.indexOf('hunter2')).toBe(-1);
-    });
-  });
-
-  it('names no one when there is no login value', function() {
+  it('names the selected user when the grid gave no row number', function() {
     var Fliplet = stubFliplet({ response: { sessionsEnded: 0, complete: true } });
 
     return run(Fliplet).then(function() {
-      expect(Fliplet.calls.confirm[0].message.indexOf('Sign the user in entry ID <strong>345</strong> out') === 0).toBe(true);
+      expect(Fliplet.calls.confirm[0].message.indexOf('Sign the selected user out') === 0).toBe(true);
+      expect(Fliplet.calls.confirm[0].message.indexOf('345')).toBe(-1);
     });
   });
 

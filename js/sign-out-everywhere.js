@@ -127,87 +127,6 @@ var SignOutEverywhere = (function() {
     });
   }
 
-  /**
-   * Columns a hook hashes, which hold a secret rather than who the user is.
-   * The same rule as the API's DataSource#getHashedFields.
-   * @param {Array} [hooks] - Data source hooks
-   * @returns {Array} Column names
-   */
-  function getHashedColumns(hooks) {
-    var columns = [];
-
-    (Array.isArray(hooks) ? hooks : []).forEach(function(hook) {
-      if (!hook || hook.type !== 'operations' || !hook.payload || typeof hook.payload !== 'object') {
-        return;
-      }
-
-      Object.keys(hook.payload).forEach(function(column) {
-        var operations = hook.payload[column];
-
-        if (Array.isArray(operations) && operations.indexOf('hash') !== -1 && columns.indexOf(column) === -1) {
-          columns.push(column);
-        }
-      });
-    });
-
-    return columns;
-  }
-
-  /**
-   * The columns that name the user in the confirmation.
-   *
-   * DEV-2625 FUNC-006: two users who share the shown value (a source listed
-   * as ['PIN', 'Username'] names users by their PIN) are told apart by the
-   * entry ID the confirmation shows next to it, not by adding columns here.
-   * Only the first login column that is not known to be secret is shown: a
-   * plaintext password cannot be told apart from an identity column, and in
-   * the documented ['Email', 'Password'] order every column after the first
-   * may be one.
-   * @param {Object} definition - Data source definition
-   * @param {Array} [hooks] - Data source hooks
-   * @returns {Array} The column name, empty when there is none to show
-   */
-  function getLabelColumns(definition, hooks) {
-    if (!isLoginDataSource(definition)) {
-      return [];
-    }
-
-    var emailValidation = definition.validation && definition.validation.email;
-    var matchColumn = emailValidation && emailValidation.matchColumn;
-
-    if (typeof matchColumn === 'string' && matchColumn) {
-      return [matchColumn];
-    }
-
-    var secrets = getHashedColumns(hooks);
-    var passwordColumn = emailValidation && emailValidation.passwordColumn;
-
-    if (passwordColumn) {
-      secrets.push(passwordColumn);
-    }
-
-    var columns = definition.login && definition.login.columns;
-
-    return (Array.isArray(columns) ? columns : []).filter(function(column) {
-      return typeof column === 'string' && column
-        && secrets.indexOf(column) === -1;
-    }).slice(0, 1);
-  }
-
-  /**
-   * Name the user from the values of their row in the label columns.
-   * @param {Array} columns - Label columns, from getLabelColumns()
-   * @param {Function} getValue - Returns the row's value of a column
-   * @returns {String} Non-empty values joined, or an empty string
-   */
-  function getUserLabel(columns, getValue) {
-    return (columns || []).map(function(column) {
-      var value = getValue(column);
-
-      return value === undefined || value === null ? '' : String(value).trim();
-    }).filter(Boolean).join(' · ');
-  }
-
   function escapeHtml(value) {
     return String(value)
       .replace(/&/g, '&amp;')
@@ -320,7 +239,7 @@ var SignOutEverywhere = (function() {
    * @param {Number} options.appId - App to end the sessions in
    * @param {Number} options.dataSourceId - Login data source
    * @param {Number} options.entryId - Row of the user to sign out
-   * @param {String} [options.userLabel] - Login values of the row, to name the user in the confirmation
+   * @param {Number|String} [options.rowNumber] - Row number the grid shows for the user, to name the row in the confirmation
    * @returns {Promise} Resolves with the API response, or undefined when cancelled or failed. Never rejects.
    */
   function run(options) {
@@ -403,10 +322,12 @@ var SignOutEverywhere = (function() {
   }
 
   function confirmAndRequest(Fliplet, options) {
-    var label = options.userLabel === undefined || options.userLabel === null ? '' : String(options.userLabel).trim();
-    // The entry ID tells apart two users whose shown values are the same
-    var entry = 'entry ID <strong>' + escapeHtml(options.entryId) + '</strong>';
-    var who = label ? '<strong>' + escapeHtml(label) + '</strong> (' + entry + ')' : 'the user in ' + entry;
+    // DEV-2625 FUNC-006: the row is named by the number the grid shows next
+    // to it, not by its values. A login column can hold a value two users
+    // share (a PIN) or a plaintext password, and the entry ID is not shown
+    // in the grid, so neither lets the editor check the row they picked.
+    var rowNumber = options.rowNumber === undefined || options.rowNumber === null ? '' : String(options.rowNumber).trim();
+    var who = rowNumber ? 'the user in row <strong>' + escapeHtml(rowNumber) + '</strong>' : 'the selected user';
 
     return Fliplet.Modal.confirm({
       title: 'Sign out everywhere',
@@ -429,8 +350,6 @@ var SignOutEverywhere = (function() {
     isLoginDataSource: isLoginDataSource,
     isUsedByApp: isUsedByApp,
     findAppsUsing: findAppsUsing,
-    getLabelColumns: getLabelColumns,
-    getUserLabel: getUserLabel,
     getState: getState,
     readSelection: readSelection,
     getSelectedEntryId: getSelectedEntryId,

@@ -1653,20 +1653,13 @@ $('#toolbar')
       return;
     }
 
-    var userLabel;
+    var rowNumber;
 
     try {
-      var labelColumns = SignOutEverywhere.getLabelColumns(signOutEverywhereDataSource.definition, signOutEverywhereDataSource.hooks);
-      var header = hot.getDataAtRow(0);
-      var selectedRow = selected.selection[0];
-
-      userLabel = SignOutEverywhere.getUserLabel(labelColumns, function(column) {
-        var index = header.indexOf(column);
-
-        return index > -1 ? hot.getDataAtCell(selectedRow, index) : undefined;
-      });
+      // What the grid shows as the row's header, whatever the sort or row moves
+      rowNumber = hot.getRowHeader(selected.selection[0]);
     } catch (e) {
-      // The confirmation falls back to "this user"
+      // The confirmation falls back to "the selected user"
     }
 
     signOutEverywhereBusy = true;
@@ -1683,7 +1676,7 @@ $('#toolbar')
       appId: widgetData.appId,
       dataSourceId: signOutEverywhereDataSource.id,
       entryId: entryId,
-      userLabel: userLabel
+      rowNumber: rowNumber
     }).then(done, done);
   });
 
