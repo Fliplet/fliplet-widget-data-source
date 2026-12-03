@@ -8,7 +8,7 @@ var s = [1, 0, 1, 0]; // Stores current selection to use for toolbar
 var signOutEverywhereBusy = false; // Set while a "Sign out everywhere" request runs
 var signOutEverywhereSaving = false; // Set while the grid is being saved
 // The data source on screen, as far as "Sign out everywhere" is concerned:
-// { id, definition, usedByApp }. Set once its details have loaded.
+// { id, definition, hooks, usedByApp }. Set once its details have loaded.
 var signOutEverywhereDataSource = null;
 // What the grid had selected when the mouse went down on the button, with the
 // grid it was read from. The button falls back to this because pressing the
@@ -1570,6 +1570,7 @@ function setSignOutEverywhereDataSource(dataSource) {
     ? {
       id: dataSource.id,
       definition: dataSource.definition,
+      hooks: dataSource.hooks,
       usedByApp: SignOutEverywhere.isUsedByApp(dataSource, widgetData.appId)
     }
     : null;
@@ -1652,17 +1653,13 @@ $('#toolbar')
       return;
     }
 
-    var userLabel;
+    var rowNumber;
 
     try {
-      var loginColumn = SignOutEverywhere.getLoginColumn(signOutEverywhereDataSource.definition);
-      var loginColumnIndex = loginColumn ? hot.getDataAtRow(0).indexOf(loginColumn) : -1;
-
-      var selectedRow = selected.selection[0];
-
-      userLabel = loginColumnIndex > -1 ? hot.getDataAtCell(selectedRow, loginColumnIndex) : undefined;
+      // What the grid shows as the row's header, whatever the sort or row moves
+      rowNumber = hot.getRowHeader(selected.selection[0]);
     } catch (e) {
-      // The confirmation falls back to "this user"
+      // The confirmation falls back to "the selected user"
     }
 
     signOutEverywhereBusy = true;
@@ -1679,7 +1676,7 @@ $('#toolbar')
       appId: widgetData.appId,
       dataSourceId: signOutEverywhereDataSource.id,
       entryId: entryId,
-      userLabel: userLabel
+      rowNumber: rowNumber
     }).then(done, done);
   });
 

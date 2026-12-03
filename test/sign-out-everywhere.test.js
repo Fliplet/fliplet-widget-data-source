@@ -82,10 +82,79 @@ describe('SignOutEverywhere.isLoginDataSource', function() {
     expect(SignOutEverywhere.isUsedByApp({ appId: 12 }, undefined)).toBe(false);
   });
 
-  it('names the login column', function() {
-    expect(SignOutEverywhere.getLoginColumn(emailLogin)).toBe('Email');
-    expect(SignOutEverywhere.getLoginColumn(columnsLogin)).toBe('Username');
-    expect(SignOutEverywhere.getLoginColumn({})).toBeUndefined();
+});
+
+describe('SignOutEverywhere.findAppsUsing', function() {
+  function stubList(list, error) {
+    var calls = [];
+
+    return {
+      calls: calls,
+      DataSources: {
+        get: function(query, options) {
+          calls.push({ query: query, options: options });
+
+          return error ? Promise.reject(error) : Promise.resolve(list);
+        }
+      }
+    };
+  }
+
+  // What getById answers once the API has cached access: no apps
+  var shared = { id: 34, appId: 99, definition: emailLogin };
+
+  it('reads the apps from the listed entry when getById left them out (FUNC-007)', function() {
+    var Fliplet = stubList([]);
+
+    return SignOutEverywhere.findAppsUsing({
+      Fliplet: Fliplet,
+      appId: 12,
+      dataSource: shared,
+      listed: [{ id: 33, apps: [] }, { id: 34, appId: 99, apps: [{ id: 99 }, { id: 12 }] }]
+    }).then(function(apps) {
+      expect(apps).toEqual([{ id: 99 }, { id: 12 }]);
+      expect(Fliplet.calls).toHaveLength(0);
+    });
+  });
+
+  it('fetches the app\'s list when the manager opened straight on the data source', function() {
+    var Fliplet = stubList([{ id: 34, appId: 99, apps: [{ id: 12 }] }]);
+
+    return SignOutEverywhere.findAppsUsing({ Fliplet: Fliplet, appId: 12, dataSource: shared }).then(function(apps) {
+      expect(apps).toEqual([{ id: 12 }]);
+      expect(Fliplet.calls).toHaveLength(1);
+      expect(Fliplet.calls[0].query.appId).toBe(12);
+      expect(Fliplet.calls[0].query.includeInUse).toBe(true);
+      expect(Fliplet.calls[0].options).toEqual({ cache: false });
+    });
+  });
+
+  it('answers nothing for a data source the app does not use', function() {
+    return Promise.all([
+      SignOutEverywhere.findAppsUsing({ Fliplet: stubList([]), appId: 12, dataSource: shared, listed: [{ id: 34, apps: [{ id: 77 }] }] }),
+      SignOutEverywhere.findAppsUsing({ Fliplet: stubList([{ id: 35, apps: [{ id: 12 }] }]), appId: 12, dataSource: shared })
+    ]).then(function(results) {
+      expect(results).toEqual([undefined, undefined]);
+    });
+  });
+
+  it('does not look anything up when getById already shows the app', function() {
+    var Fliplet = stubList([]);
+
+    return Promise.all([
+      SignOutEverywhere.findAppsUsing({ Fliplet: Fliplet, appId: 12, dataSource: { id: 34, appId: 12 } }),
+      SignOutEverywhere.findAppsUsing({ Fliplet: Fliplet, appId: 12, dataSource: { id: 34, appId: 99, apps: [{ id: 12 }] } }),
+      SignOutEverywhere.findAppsUsing({ Fliplet: Fliplet, dataSource: shared })
+    ]).then(function(results) {
+      expect(results).toEqual([undefined, undefined, undefined]);
+      expect(Fliplet.calls).toHaveLength(0);
+    });
+  });
+
+  it('never rejects when the list cannot be read', function() {
+    return SignOutEverywhere.findAppsUsing({ Fliplet: stubList(null, new Error('offline')), appId: 12, dataSource: shared }).then(function(apps) {
+      expect(apps).toBeUndefined();
+    });
   });
 });
 
@@ -211,9 +280,9 @@ describe('SignOutEverywhere.run', function() {
   it('asks first, then ends the sessions of the selected entry in the app', function() {
     var Fliplet = stubFliplet({ response: { sessionsEnded: 2, complete: true } });
 
-    return run(Fliplet, { userLabel: 'jane@example.com' }).then(function(response) {
+    return run(Fliplet, { rowNumber: 7 }).then(function(response) {
       expect(Fliplet.calls.confirm).toHaveLength(1);
-      expect(Fliplet.calls.confirm[0].message.indexOf('<strong>jane@example.com</strong>') > -1).toBe(true);
+      expect(Fliplet.calls.confirm[0].message.indexOf('Sign the user in row <strong>7</strong> out') === 0).toBe(true);
       expect(Fliplet.calls.request).toEqual([{
         method: 'POST',
         url: 'v1/apps/12/sessions/revoke',
@@ -225,20 +294,21 @@ describe('SignOutEverywhere.run', function() {
     });
   });
 
-  it('escapes the login value it shows in the confirmation', function() {
+  it('escapes the row number it shows in the confirmation', function() {
     var Fliplet = stubFliplet({ response: { sessionsEnded: 0, complete: true } });
 
-    return run(Fliplet, { userLabel: '<img src=x onerror=1>' }).then(function() {
+    return run(Fliplet, { rowNumber: '<img src=x onerror=1>' }).then(function() {
       expect(Fliplet.calls.confirm[0].message.indexOf('<img')).toBe(-1);
       expect(Fliplet.calls.confirm[0].message.indexOf('&lt;img src=x onerror=1&gt;') > -1).toBe(true);
     });
   });
 
-  it('names no one when there is no login value', function() {
+  it('names the selected user when the grid gave no row number', function() {
     var Fliplet = stubFliplet({ response: { sessionsEnded: 0, complete: true } });
 
     return run(Fliplet).then(function() {
-      expect(Fliplet.calls.confirm[0].message.indexOf('Sign this user out') === 0).toBe(true);
+      expect(Fliplet.calls.confirm[0].message.indexOf('Sign the selected user out') === 0).toBe(true);
+      expect(Fliplet.calls.confirm[0].message.indexOf('345')).toBe(-1);
     });
   });
 
