@@ -42,7 +42,12 @@ var DataSourceLifecycle = (function() {
     return completed + ' completed. Too many requests. Try the remaining data sources again ' + when + '.';
   }
 
-  return { runInOrder: runInOrder, getRateLimitNotice: getRateLimitNotice };
+  var lifecycle = {
+    runInOrder: runInOrder,
+    getRateLimitNotice: getRateLimitNotice
+  };
+
+  return lifecycle;
 })();
 
 if (typeof module !== 'undefined' && module.exports) {
