@@ -79,6 +79,9 @@ var projectLinks = widgetData.context === 'app-overlay' && widgetData.appId
   : null;
 var $projectToast;
 var projectToastTimer;
+var projectLinkRefreshTimer;
+var projectLinkRefreshPending = false;
+var projectLinkRefreshVersion = 0;
 
 $('[data-app-source]').text('Show ' + appLabel + '\'s data sources');
 
@@ -132,17 +135,20 @@ function fetchTrashedSourcesForList(includeCount) {
 }
 
 // Fetch all data sources
-function getDataSources() {
-  $initialSpinnerLoading.addClass('animated');
-  $contents.addClass('hidden');
-  $noResults.removeClass('show');
-  $noDataSources.removeClass('show');
-  $sourceContents.addClass('hidden');
-  $('.search').val(''); // Reset search
-  $('#search-field').val(''); // Reset filter
-  $('#data-sources').show();
-  $('#trash-sources').hide();
-  clearBulkSourceSelection();
+function getDataSources(shouldApplyBackgroundRefresh) {
+  if (!shouldApplyBackgroundRefresh) {
+    projectLinkRefreshVersion++;
+    $initialSpinnerLoading.addClass('animated');
+    $contents.addClass('hidden');
+    $noResults.removeClass('show');
+    $noDataSources.removeClass('show');
+    $sourceContents.addClass('hidden');
+    $('.search').val(''); // Reset search
+    $('#search-field').val(''); // Reset filter
+    $('#data-sources').show();
+    $('#trash-sources').hide();
+    clearBulkSourceSelection();
+  }
 
   return Promise.all([
     fetchDataSourcesForList(true),
@@ -150,8 +156,19 @@ function getDataSources() {
     projectLinks ? projectLinks.load().catch(function() {}) : null
   ])
     .then(function(results) {
+      if (shouldApplyBackgroundRefresh && !shouldApplyBackgroundRefresh()) {
+        return;
+      }
+
+      var selected = shouldApplyBackgroundRefresh
+        ? new Set($dataSources.find('[data-bulk-source-select]:checked').map(function() {
+          return $(this).closest('.data-source').data('id');
+        }).get())
+        : null;
       var userDataSources = results[0];
 
+      $noResults.removeClass('show');
+      $noDataSources.removeClass('show');
       allDataSources = userDataSources;
 
       if ((widgetData.context === 'app-overlay' || widgetData.appId) && !isShowingAll) {
@@ -196,8 +213,23 @@ function getDataSources() {
       // Start rendering process
       renderDataSources(orderedDataSources);
       toggleSortedIcon($activeDataSourceTable.find('thead .sorted'));
+
+      if (shouldApplyBackgroundRefresh) {
+        if ($('.search').val()) {
+          $('.search').trigger('input');
+        }
+
+        $dataSources.find('[data-bulk-source-select]').prop('checked', function() {
+          return selected.has($(this).closest('.data-source').data('id'));
+        });
+        updateBulkSourceControls();
+      }
     })
     .catch(function(error) {
+      if (shouldApplyBackgroundRefresh && !shouldApplyBackgroundRefresh()) {
+        return;
+      }
+
       renderError({
         message: 'Error loading data sources',
         error: error
@@ -1201,12 +1233,15 @@ function runBulkSourceAction(action) {
   }
 
   var revision = bulkSourceRevision;
+  var rateLimited = false;
 
   function isCurrent() {
     return revision === bulkSourceRevision;
   }
 
   bulkSourceOperation = action;
+  clearTimeout(projectLinkRefreshTimer);
+  projectLinkRefreshVersion++;
   $('#contents').find('.dropdown.open, .btn-group.open').removeClass('open');
   updateBulkSourceControls();
 
@@ -1229,6 +1264,9 @@ function runBulkSourceAction(action) {
       }
 
       var rateLimitNotice = DataSourceLifecycle.getRateLimitNotice(failure.error, result.completed);
+
+      rateLimited = !!rateLimitNotice;
+
       var refresh = rateLimitNotice ? Promise.resolve('') : reconcileSourceRows(selected, isTrash, isCurrent).then(function() {
         return '';
       }).catch(function() {
@@ -1248,6 +1286,12 @@ function runBulkSourceAction(action) {
   }).finally(function() {
     bulkSourceOperation = null;
     updateBulkSourceControls();
+
+    if (rateLimited || !isCurrent()) {
+      projectLinkRefreshPending = false;
+    } else if (projectLinkRefreshPending) {
+      scheduleProjectLinkRefresh();
+    }
   });
 }
 
@@ -1381,6 +1425,38 @@ function isDataSourceListShown() {
   return $sourceContents.hasClass('hidden') && !$('[data-show-trash-source]').hasClass('active-source');
 }
 
+function scheduleProjectLinkRefresh() {
+  projectLinkRefreshPending = true;
+  clearTimeout(projectLinkRefreshTimer);
+
+  if (bulkSourceOperation) {
+    return;
+  }
+
+  projectLinkRefreshTimer = setTimeout(function() {
+    if (!isDataSourceListShown() || $contents.hasClass('hidden')) {
+      projectLinkRefreshPending = false;
+
+      return;
+    }
+
+    var version = ++projectLinkRefreshVersion;
+    var revision = bulkSourceRevision;
+
+    getDataSources(function() {
+      // An earlier list response must never put back rows changed by a batch.
+      if (version !== projectLinkRefreshVersion || revision !== bulkSourceRevision
+        || !isDataSourceListShown() || $contents.hasClass('hidden')) {
+        return false;
+      }
+
+      projectLinkRefreshPending = false;
+
+      return true;
+    });
+  }, 1500);
+}
+
 // action: 'add' or 'remove'
 function changeProjectLink(action, dataSource, isUndo) {
   var appId = projectLinks.appId;
@@ -1416,19 +1492,7 @@ function changeProjectLink(action, dataSource, isUndo) {
     // A screen may still use what was taken off the list: the API works that out in the
     // background, so read the list again once it has
     if (action === 'remove') {
-      setTimeout(function() {
-        if (!isDataSourceListShown()) {
-          return;
-        }
-
-        var term = $('.search').val();
-
-        getDataSources().then(function() {
-          if (term) {
-            $('.search').val(term).trigger('input');
-          }
-        });
-      }, 1500);
+      scheduleProjectLinkRefresh();
     }
 
     if (isUndo) {
