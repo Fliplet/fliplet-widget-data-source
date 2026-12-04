@@ -1,10 +1,4 @@
-(function(root, factory) {
-  if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
-  } else {
-    root.DataSourceLifecycle = factory();
-  }
-})(typeof window === 'undefined' ? this : window, function() {
+var DataSourceLifecycle = (function() {
   async function runInOrder(items, runItem, isCurrent) {
     var completed = 0;
 
@@ -49,4 +43,8 @@
   }
 
   return { runInOrder: runInOrder, getRateLimitNotice: getRateLimitNotice };
-});
+})();
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = DataSourceLifecycle;
+}

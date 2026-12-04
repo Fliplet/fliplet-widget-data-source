@@ -1219,7 +1219,7 @@ function runBulkSourceAction(action) {
   var isTrash = $('[data-show-trash-source]').hasClass('active-source');
 
   if (bulkSourceOperation || (action === 'trash') === isTrash) {
-    return;
+    return undefined;
   }
 
   var $list = isTrash ? $trashedDataSources : $dataSources;
@@ -1229,7 +1229,7 @@ function runBulkSourceAction(action) {
   }).get();
 
   if (!selected.length) {
-    return;
+    return undefined;
   }
 
   var revision = bulkSourceRevision;
@@ -1247,7 +1247,7 @@ function runBulkSourceAction(action) {
 
   return confirmBulkSourceAction(action, selected).then(function(confirmed) {
     if (!confirmed || !isCurrent()) {
-      return;
+      return undefined;
     }
 
     return DataSourceLifecycle.runInOrder(selected, function(source) {
@@ -1260,7 +1260,7 @@ function runBulkSourceAction(action) {
       var failure = result.failure;
 
       if (!isCurrent() || !failure) {
-        return;
+        return undefined;
       }
 
       var rateLimitNotice = DataSourceLifecycle.getRateLimitNotice(failure.error, result.completed);
@@ -1316,7 +1316,7 @@ function restoreDataSource(id, name) {
 function deleteDataSource(id, name) {
   confirmDeleteDataSource(name).then(function(confirmed) {
     if (!confirmed) {
-      return;
+      return undefined;
     }
 
     return runSourceLifecycleAction('delete', id).then(function() {
