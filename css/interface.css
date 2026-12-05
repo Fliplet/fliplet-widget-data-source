@@ -96,6 +96,26 @@ body {
   margin-top: 20px;
 }
 
+.data-source-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 12px 0 -12px;
+  gap: 8px;
+}
+
+.data-source-table .data-source-select {
+  width: 34px;
+  min-width: 34px;
+  padding-left: 8px;
+}
+
+.data-source-select input {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}
+
 .data-source-table th {
   border: none;
 }
@@ -113,6 +133,19 @@ body {
 .data-source-table th.desc .fa-sort-amount-desc,
 .data-source-table th.asc .fa-sort-amount-asc {
   display: inline-block;
+}
+
+.data-source-table .data-source-entries {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.data-source-entries-sort {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  padding: 0;
 }
 
 .data-source-table td {
@@ -851,6 +884,18 @@ td.data-source-apps {
 
 .data-source-name {
   word-break: break-all;
+}
+
+@media (max-width: 991px) {
+  .data-source-table td.data-source-apps {
+    min-width: 110px;
+    overflow-wrap: anywhere;
+  }
+
+  .data-source-table .data-source-name {
+    overflow-wrap: anywhere;
+    word-break: normal;
+  }
 }
 
 .handsontable :is(th, td) {

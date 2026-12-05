@@ -1,4 +1,4 @@
-/* global EntryDiff, CommitNotice, ProjectLinks */
+/* global EntryDiff, CommitNotice, ProjectLinks, DataSourceLifecycle */
 var $initialSpinnerLoading = $('.spinner-holder');
 var $contents = $('#contents');
 var $sourceContents = $('#source-contents');
@@ -16,8 +16,10 @@ var $appsBtnFilter = $('button[data-apps]');
 var $allowBtnFilter = $('button[data-allow]');
 var $typeCheckbox = $('input[name="type"]');
 var $activeDataSourceTable = $('#data-sources');
+var $bulkSourceToolbar = $('[data-bulk-source-toolbar]');
+var bulkSourceOperation = null;
+var bulkSourceRevision = 0;
 var $btnShowAllSource = $('[data-show-all-source]');
-var $activeSortedColumn;
 var preconfiguredRules = Fliplet.Registry.get('preconfigured-rules');
 var currentDataSource;
 var currentDataSourceId;
@@ -77,6 +79,9 @@ var projectLinks = widgetData.context === 'app-overlay' && widgetData.appId
   : null;
 var $projectToast;
 var projectToastTimer;
+var projectLinkRefreshTimer;
+var projectLinkRefreshPending = false;
+var projectLinkRefreshVersion = 0;
 
 $('[data-app-source]').text('Show ' + appLabel + '\'s data sources');
 
@@ -103,35 +108,67 @@ Fliplet.API.request({
   integrationTokenList = response.appTokens;
 });
 
+function fetchDataSourcesForList(includeCount) {
+  return Fliplet.DataSources.get({
+    roles: 'publisher,editor',
+    ...(includeCount ? { includeCount: true } : {}),
+    appId: isShowingAll ? undefined : widgetData.appId,
+    includeInUse: !isShowingAll && !!widgetData.appId,
+    attributes: 'id,name,bundle,createdAt,updatedAt,appId,apps',
+    type: null,
+    excludeTypes: 'bookmarks,likes,comments,menu,conversation'
+  }, {
+    cache: false
+  });
+}
+
+function fetchTrashedSourcesForList(includeCount) {
+  var data = includeCount ? { includeCount: true } : {};
+
+  if (widgetData.context === 'app-overlay' && !$btnShowAllSource.hasClass('hidden')) {
+    data.appId = widgetData.appId;
+  }
+
+  return Fliplet.API.request({ url: 'v1/data-sources/deleted/', method: 'GET', data: data }).then(function(response) {
+    return response.dataSources;
+  });
+}
+
 // Fetch all data sources
-function getDataSources() {
-  $initialSpinnerLoading.addClass('animated');
-  $contents.addClass('hidden');
-  $noResults.removeClass('show');
-  $noDataSources.removeClass('show');
-  $sourceContents.addClass('hidden');
-  $('.search').val(''); // Reset search
-  $('#search-field').val(''); // Reset filter
-  $('#data-sources').show();
-  $('#trash-sources').hide();
+function getDataSources(shouldApplyBackgroundRefresh) {
+  if (!shouldApplyBackgroundRefresh) {
+    projectLinkRefreshVersion++;
+    $initialSpinnerLoading.addClass('animated');
+    $contents.addClass('hidden');
+    $noResults.removeClass('show');
+    $noDataSources.removeClass('show');
+    $sourceContents.addClass('hidden');
+    $('.search').val(''); // Reset search
+    $('#search-field').val(''); // Reset filter
+    $('#data-sources').show();
+    $('#trash-sources').hide();
+    clearBulkSourceSelection();
+  }
 
   return Promise.all([
-    Fliplet.DataSources.get({
-      roles: 'publisher,editor',
-      appId: isShowingAll ? undefined : widgetData.appId,
-      includeInUse: !isShowingAll && !!widgetData.appId,
-      attributes: 'id,name,bundle,createdAt,updatedAt,appId,apps',
-      type: null,
-      excludeTypes: 'bookmarks,likes,comments,menu,conversation'
-    }, {
-      cache: false
-    }),
+    fetchDataSourcesForList(true),
     // Without the app's list the add and remove actions are left out, the rest still works
     projectLinks ? projectLinks.load().catch(function() {}) : null
   ])
     .then(function(results) {
+      if (shouldApplyBackgroundRefresh && !shouldApplyBackgroundRefresh()) {
+        return;
+      }
+
+      var selected = shouldApplyBackgroundRefresh
+        ? new Set($dataSources.find('[data-bulk-source-select]:checked').map(function() {
+          return $(this).closest('.data-source').data('id');
+        }).get())
+        : null;
       var userDataSources = results[0];
 
+      $noResults.removeClass('show');
+      $noDataSources.removeClass('show');
       allDataSources = userDataSources;
 
       if ((widgetData.context === 'app-overlay' || widgetData.appId) && !isShowingAll) {
@@ -175,9 +212,24 @@ function getDataSources() {
 
       // Start rendering process
       renderDataSources(orderedDataSources);
-      toggleSortedIcon($activeDataSourceTable.children('thead').find('.sorted'));
+      toggleSortedIcon($activeDataSourceTable.find('thead .sorted'));
+
+      if (shouldApplyBackgroundRefresh) {
+        if ($('.search').val()) {
+          $('.search').trigger('input');
+        }
+
+        $dataSources.find('[data-bulk-source-select]').prop('checked', function() {
+          return selected.has($(this).closest('.data-source').data('id'));
+        });
+        updateBulkSourceControls();
+      }
     })
     .catch(function(error) {
+      if (shouldApplyBackgroundRefresh && !shouldApplyBackgroundRefresh()) {
+        return;
+      }
+
       renderError({
         message: 'Error loading data sources',
         error: error
@@ -207,29 +259,49 @@ function renderDataSources(dataSources) {
   });
 
   $dataSources.html(html.join(''));
+  sortRenderedEntryCounts($dataSources);
   decorateDataSourceRows();
+  updateBulkSourceControls();
   $initialSpinnerLoading.removeClass('animated');
   $contents.removeClass('hidden');
   $('#trash-sources').hide();
 }
 
-function sortColumn($element, column, data, defaultOrder) {
-  var isOrderedByAsc = $element.hasClass('asc');
-  var newOrder;
+function setColumnSort($header, defaultOrder) {
+  var order = $header.hasClass('sorted')
+    ? ($header.hasClass('asc') ? 'desc' : 'asc')
+    : defaultOrder;
 
-  if ($element.hasClass('sorted')) {
-    newOrder = isOrderedByAsc ? 'desc' : 'asc';
+  $header.removeClass('asc desc').addClass(order);
+  toggleSortedIcon($header);
 
-    $element.toggleClass('desc', isOrderedByAsc);
-    $element.toggleClass('asc', !isOrderedByAsc);
-  } else {
-    newOrder = defaultOrder;
+  return order;
+}
 
-    $element.removeClass('asc desc');
-    $element.toggleClass(defaultOrder, true);
+function sortColumn($header, column, data, defaultOrder) {
+  return sortDataSources(column, setColumnSort($header, defaultOrder), data);
+}
+
+function sortRenderedEntryCounts($body) {
+  var $header = $body.closest('table').find('[data-order-entries].sorted');
+
+  if (!$header.length) {
+    return;
   }
 
-  return sortDataSources(column, newOrder, data);
+  var rows = $body.children('[data-entries-count]').get();
+  var order = $header.hasClass('asc') ? 'asc' : 'desc';
+  var sorted = _.orderBy(rows, [
+    function(row) {
+      return row.dataset.entriesCount === '';
+    },
+    function(row) {
+      return Number(row.dataset.entriesCount);
+    }
+  ], ['asc', order]);
+
+  // Move the visible rows so the current filter and checked items are kept.
+  $body.append(sorted);
 }
 
 function renderTrashedDataSources(trashedDataSources) {
@@ -238,6 +310,8 @@ function renderTrashedDataSources(trashedDataSources) {
   });
 
   $trashedDataSources.html(html.join(''));
+  sortRenderedEntryCounts($trashedDataSources);
+  updateBulkSourceControls();
   $initialSpinnerLoading.removeClass('animated');
   $contents.removeClass('hidden');
 }
@@ -611,12 +685,9 @@ function trimColumns(columns) {
   });
 }
 
-function toggleSortedIcon(column) {
-  if ($activeSortedColumn) {
-    $activeSortedColumn.removeClass('sorted');
-  }
-
-  $activeSortedColumn = column.addClass('sorted');
+function toggleSortedIcon($header) {
+  $header.closest('thead').find('th.sorted').removeClass('sorted').removeAttr('aria-sort');
+  $header.addClass('sorted').attr('aria-sort', $header.hasClass('asc') ? 'ascending' : 'descending');
 }
 
 function getEmptyColumns(columns, entries) {
@@ -986,34 +1057,89 @@ function activateFind() {
   }
 }
 
-function restoreDataSource(id, name) {
-  Fliplet.API.request({
+var bulkSourceActions = {
+  trash: { label: 'Move to trash', progress: 'Moving to trash…', errorTitle: 'Could not move to trash' },
+  restore: { label: 'Restore', progress: 'Restoring…', errorTitle: 'Restore failed' },
+  delete: { label: 'Delete forever', progress: 'Deleting…', errorTitle: 'Deletion failed' }
+};
+
+function runSourceLifecycleAction(action, id) {
+  if (action === 'trash') {
+    return Fliplet.DataSources.delete(id);
+  }
+
+  return Fliplet.API.request(action === 'restore' ? {
     url: 'v1/data-sources/' + id + '/restore',
     method: 'POST'
-  }).then(function() {
-    $('.data-source[data-id="' + id + '"]').remove();
-
-    trashedDataSources = trashedDataSources.filter(function(ds) {
-      return ds.id !== id;
-    });
-
-    Fliplet.Modal.alert({
-      title: 'Restore complete',
-      message: '"' + name + '" restored'
-    });
-  }).catch(function(error) {
-    Fliplet.Modal.alert({
-      title: 'Restore failed',
-      message: Fliplet.parseError(error)
-    });
+  } : {
+    url: 'v1/data-sources/deleted/' + id,
+    method: 'DELETE'
   });
-
-  currentDataSourceId = 0;
 }
 
-function deleteDataSource(id, name) {
-  Fliplet.Modal.prompt({
-    title: '<p>Delete data source</p><br/><span>Enter the data source name <code>' + name + '</code> to confirm.</span>',
+function removeSourceFromList(id, isTrash) {
+  function removeSource(sources) {
+    return (sources || []).filter(function(source) {
+      return source.id !== id;
+    });
+  }
+
+  var $list = isTrash ? $trashedDataSources : $dataSources;
+
+  $list.find('.data-source[data-id="' + id + '"]').remove();
+  dataSourcesToSearch = removeSource(dataSourcesToSearch);
+
+  if (isTrash) {
+    trashedDataSources = removeSource(trashedDataSources);
+  } else {
+    dataSources = removeSource(dataSources);
+    allDataSources = removeSource(allDataSources);
+    renderedDataSources = removeSource(renderedDataSources);
+  }
+
+  if (!$list.children().length) {
+    if ($('.search').val()) {
+      $noResults.addClass('show');
+    } else {
+      $noDataSources.removeClass('hidden').addClass('show');
+    }
+  }
+
+  updateBulkSourceControls();
+}
+
+function updateBulkSourceControls() {
+  var isTrash = $('[data-show-trash-source]').hasClass('active-source');
+  var $table = isTrash ? $('#trash-sources') : $('#data-sources');
+  var $rows = $table.find('[data-bulk-source-select]');
+  var $checked = $rows.filter(':checked');
+  var busy = !!bulkSourceOperation;
+
+  $table.find('[data-bulk-source-all]').prop({
+    checked: !!$rows.length && $checked.length === $rows.length,
+    indeterminate: $checked.length > 0 && $checked.length < $rows.length,
+    disabled: busy || !$rows.length
+  });
+  $rows.prop('disabled', busy);
+  $bulkSourceToolbar.toggleClass('hidden', !$checked.length && !busy);
+  $bulkSourceToolbar.find('[data-bulk-source-status]').text(
+    busy ? bulkSourceActions[bulkSourceOperation].progress : $checked.length + ' selected'
+  );
+  $bulkSourceToolbar.find('[data-bulk-source-action="trash"]').toggleClass('hidden', isTrash);
+  $bulkSourceToolbar.find('[data-bulk-source-action="restore"], [data-bulk-source-action="delete"]')
+    .toggleClass('hidden', !isTrash);
+  $bulkSourceToolbar.find('button').prop('disabled', busy);
+  $('#contents').find('.search, [data-show-source], [data-show-trash-source], [data-show-all-source], [data-app-source], [data-create-source], .data-source-edit button').prop('disabled', busy);
+}
+
+function clearBulkSourceSelection() {
+  $('#contents').find('[data-bulk-source-select]').prop('checked', false);
+  updateBulkSourceControls();
+}
+
+function confirmDeleteDataSource(name) {
+  return Fliplet.Modal.prompt({
+    title: '<p>Delete data source</p><br/><span>Enter the data source name <code>' + _.escape(name) + '</code> to confirm.</span>',
     value: null,
     maxlength: 255,
     buttons: {
@@ -1028,54 +1154,191 @@ function deleteDataSource(id, name) {
     }
   }).then(function(result) {
     if (result === null) {
-      return;
+      return false;
     }
 
     if (result === name.toString()) {
-      Fliplet.API.request({
-        url: 'v1/data-sources/deleted/' + id,
-        method: 'DELETE'
-      }).then(function() {
-        // Remove from UI
-        $('.data-source[data-id="' + id + '"]').remove();
-
-        // Remove from trashedDataSources
-        trashedDataSources = trashedDataSources.filter(function(ds) {
-          return ds.id !== id;
-        });
-
-        Fliplet.Modal.alert({
-          title: 'Deletion complete',
-          message: '1 data source deleted permanently.'
-        });
-
-        // Return to parent widget if in overlay
-        if (widgetData.context === 'overlay') {
-          Fliplet.Studio.emit('close-overlay');
-
-          return;
-        }
-      }).catch(function(error) {
-        Fliplet.Modal.alert({
-          title: 'Deletion failed',
-          message: Fliplet.parseError(error)
-        });
-      });
-
-      currentDataSourceId = 0;
-
-      return;
+      return true;
     }
 
-    Fliplet.Modal.alert({
+    return Fliplet.Modal.alert({
       title: 'Deletion failed',
       message: 'Data source name is incorrect'
     }).then(function() {
-      deleteDataSource(id, name);
+      return confirmDeleteDataSource(name);
     });
-
-    currentDataSourceId = 0;
   });
+}
+
+function confirmBulkSourceAction(action, selected) {
+  if (action === 'delete' && selected.length === 1) {
+    return confirmDeleteDataSource(selected[0].name);
+  }
+
+  var countLabel = selected.length === 1 ? '1 data source' : selected.length + ' data sources';
+  var settings = bulkSourceActions[action];
+  var title = action === 'trash' ? 'Move ' + countLabel + ' to trash?' : settings.label + ' ' + countLabel + '?';
+  var message = {
+    trash: 'Projects that use these data sources may stop working until they are restored.',
+    restore: 'The selected data sources will return to the active list.',
+    delete: 'This cannot be undone. All records in these data sources will be permanently deleted.'
+  };
+
+  return Fliplet.Modal.confirm({
+    title: title,
+    message: message[action],
+    buttons: {
+      confirm: { label: settings.label, className: action === 'delete' ? 'btn-danger' : 'btn-primary' },
+      cancel: { label: 'Cancel' }
+    }
+  });
+}
+
+function reconcileSourceRows(selected, isTrash, isCurrent) {
+  var request = isTrash ? fetchTrashedSourcesForList() : fetchDataSourcesForList();
+
+  return request.then(function(sources) {
+    if (!isCurrent()) {
+      return;
+    }
+
+    var available = new Set(sources.map(function(source) {
+      return source.id;
+    }));
+    var $list = isTrash ? $trashedDataSources : $dataSources;
+
+    selected.forEach(function(source) {
+      if (!available.has(source.id) && $list.find('.data-source[data-id="' + source.id + '"]').length) {
+        removeSourceFromList(source.id, isTrash);
+      }
+    });
+  });
+}
+
+function runBulkSourceAction(action) {
+  var isTrash = $('[data-show-trash-source]').hasClass('active-source');
+
+  if (bulkSourceOperation || (action === 'trash') === isTrash) {
+    return undefined;
+  }
+
+  var $list = isTrash ? $trashedDataSources : $dataSources;
+  var sources = isTrash ? trashedDataSources : renderedDataSources;
+  var selected = $list.find('[data-bulk-source-select]:checked').map(function() {
+    return _.find(sources, { id: $(this).closest('.data-source').data('id') });
+  }).get();
+
+  if (!selected.length) {
+    return undefined;
+  }
+
+  var revision = bulkSourceRevision;
+  var rateLimited = false;
+
+  function isCurrent() {
+    return revision === bulkSourceRevision;
+  }
+
+  bulkSourceOperation = action;
+  clearTimeout(projectLinkRefreshTimer);
+  projectLinkRefreshVersion++;
+  $('#contents').find('.dropdown.open, .btn-group.open').removeClass('open');
+  updateBulkSourceControls();
+
+  return confirmBulkSourceAction(action, selected).then(function(confirmed) {
+    if (!confirmed || !isCurrent()) {
+      return undefined;
+    }
+
+    return DataSourceLifecycle.runInOrder(selected, function(source) {
+      return runSourceLifecycleAction(action, source.id).then(function() {
+        if (isCurrent()) {
+          removeSourceFromList(source.id, isTrash);
+        }
+      });
+    }, isCurrent).then(function(result) {
+      var failure = result.failure;
+
+      if (!isCurrent() || !failure) {
+        return undefined;
+      }
+
+      var rateLimitNotice = DataSourceLifecycle.getRateLimitNotice(failure.error, result.completed);
+
+      rateLimited = !!rateLimitNotice;
+
+      var refresh = rateLimitNotice ? Promise.resolve('') : reconcileSourceRows(selected, isTrash, isCurrent).then(function() {
+        return '';
+      }).catch(function() {
+        return '<br>The list could not refresh. Reload this view to check which data sources remain.';
+      });
+
+      return refresh.then(function(refreshNotice) {
+        if (isCurrent()) {
+          Fliplet.Modal.alert({
+            title: bulkSourceActions[action].errorTitle,
+            message: '<strong>' + _.escape(failure.item.name) + '</strong><br>'
+              + (rateLimitNotice || Fliplet.parseError(failure.error)) + refreshNotice
+          });
+        }
+      });
+    });
+  }).finally(function() {
+    bulkSourceOperation = null;
+    updateBulkSourceControls();
+
+    if (rateLimited || !isCurrent()) {
+      projectLinkRefreshPending = false;
+    } else if (projectLinkRefreshPending) {
+      scheduleProjectLinkRefresh();
+    }
+  });
+}
+
+function restoreDataSource(id, name) {
+  runSourceLifecycleAction('restore', id).then(function() {
+    removeSourceFromList(id, true);
+
+    Fliplet.Modal.alert({
+      title: 'Restore complete',
+      message: '"' + _.escape(name) + '" restored'
+    });
+  }).catch(function(error) {
+    Fliplet.Modal.alert({
+      title: 'Restore failed',
+      message: Fliplet.parseError(error)
+    });
+  });
+
+  currentDataSourceId = 0;
+}
+
+function deleteDataSource(id, name) {
+  confirmDeleteDataSource(name).then(function(confirmed) {
+    if (!confirmed) {
+      return undefined;
+    }
+
+    return runSourceLifecycleAction('delete', id).then(function() {
+      removeSourceFromList(id, true);
+
+      Fliplet.Modal.alert({
+        title: 'Deletion complete',
+        message: '1 data source deleted permanently.'
+      });
+
+      if (widgetData.context === 'overlay') {
+        Fliplet.Studio.emit('close-overlay');
+      }
+    }).catch(function(error) {
+      Fliplet.Modal.alert({
+        title: 'Deletion failed',
+        message: Fliplet.parseError(error)
+      });
+    });
+  });
+
+  currentDataSourceId = 0;
 }
 
 function deleteItem(message, dataSourceId) {
@@ -1086,29 +1349,9 @@ function deleteItem(message, dataSourceId) {
       return;
     }
 
-    Fliplet.DataSources.delete(dataSourceId).then(function() {
-      // Remove from UI
-      $('.data-source[data-id="' + dataSourceId + '"]').remove();
+    runSourceLifecycleAction('trash', dataSourceId).then(function() {
+      removeSourceFromList(dataSourceId, false);
 
-      // Remove from dataSources
-      dataSources = dataSources.filter(function(ds) {
-        return ds.id !== dataSourceId;
-      });
-
-      allDataSources = allDataSources.filter(function(ds) {
-        return ds.id !== dataSourceId;
-      });
-
-      // Add to / Unlink re-render from this cache, so a trashed row mustn't come back
-      renderedDataSources = renderedDataSources.filter(function(ds) {
-        return ds.id !== dataSourceId;
-      });
-
-      if (!dataSources.length) {
-        $noResults.removeClass('hidden');
-      }
-
-      // Return to parent widget if in overlay
       if (widgetData.context === 'overlay') {
         Fliplet.Studio.emit('close-overlay');
 
@@ -1116,9 +1359,13 @@ function deleteItem(message, dataSourceId) {
       }
 
       if (!$sourceContents.hasClass('hidden')) {
-        // Go back
         $('[data-back]').click();
       }
+    }).catch(function(error) {
+      Fliplet.Modal.alert({
+        title: bulkSourceActions.trash.errorTitle,
+        message: Fliplet.parseError(error)
+      });
     });
 
     currentDataSourceId = 0;
@@ -1178,6 +1425,38 @@ function isDataSourceListShown() {
   return $sourceContents.hasClass('hidden') && !$('[data-show-trash-source]').hasClass('active-source');
 }
 
+function scheduleProjectLinkRefresh() {
+  projectLinkRefreshPending = true;
+  clearTimeout(projectLinkRefreshTimer);
+
+  if (bulkSourceOperation) {
+    return;
+  }
+
+  projectLinkRefreshTimer = setTimeout(function() {
+    if (!isDataSourceListShown() || $contents.hasClass('hidden')) {
+      projectLinkRefreshPending = false;
+
+      return;
+    }
+
+    var version = ++projectLinkRefreshVersion;
+    var revision = bulkSourceRevision;
+
+    getDataSources(function() {
+      // An earlier list response must never put back rows changed by a batch.
+      if (version !== projectLinkRefreshVersion || revision !== bulkSourceRevision
+        || !isDataSourceListShown() || $contents.hasClass('hidden')) {
+        return false;
+      }
+
+      projectLinkRefreshPending = false;
+
+      return true;
+    });
+  }, 1500);
+}
+
 // action: 'add' or 'remove'
 function changeProjectLink(action, dataSource, isUndo) {
   var appId = projectLinks.appId;
@@ -1213,19 +1492,7 @@ function changeProjectLink(action, dataSource, isUndo) {
     // A screen may still use what was taken off the list: the API works that out in the
     // background, so read the list again once it has
     if (action === 'remove') {
-      setTimeout(function() {
-        if (!isDataSourceListShown()) {
-          return;
-        }
-
-        var term = $('.search').val();
-
-        getDataSources().then(function() {
-          if (term) {
-            $('.search').val(term).trigger('input');
-          }
-        });
-      }, 1500);
+      scheduleProjectLinkRefresh();
     }
 
     if (isUndo) {
@@ -1277,6 +1544,10 @@ function sortDataSources(key, order, data) {
   return orderedDataSources;
 }
 
+Handlebars.registerHelper('formatEntriesCount', function(count) {
+  return Number.isSafeInteger(count) && count >= 0 ? count.toLocaleString(locale) : '—';
+});
+
 Handlebars.registerHelper('momentCalendar', function(date) {
   return TD(date, { format: 'lll', locale: locale });
 });
@@ -1310,32 +1581,64 @@ window.addEventListener('message', function(event) {
 }, false);
 
 $(window).on('resize', windowResized).trigger('resize');
+$(window).on('pagehide', function() {
+  bulkSourceRevision++;
+});
 $('#app')
+  .on('change', '[data-bulk-source-all]', function() {
+    $(this).closest('table').find('[data-bulk-source-select]').prop('checked', this.checked);
+    updateBulkSourceControls();
+  })
+  .on('change', '[data-bulk-source-select]', updateBulkSourceControls)
+  .on('click', '[data-bulk-source-clear]', clearBulkSourceSelection)
+  .on('click', '[data-bulk-source-action]', function() {
+    runBulkSourceAction($(this).data('bulk-source-action'));
+  })
   .on('click', '[data-order-date]', function() {
+    if (bulkSourceOperation) {
+      return;
+    }
+
     var $dataSource = $(this);
     var defaultOrder = $(this).data('defaultOrder');
 
     renderDataSources(sortColumn($dataSource, 'updatedAt', dataSources, defaultOrder));
   })
   .on('click', '[data-trash-deleted-date]', function() {
+    if (bulkSourceOperation) {
+      return;
+    }
+
     var $dataSource = $(this);
     var defaultOrder = $(this).data('defaultOrder');
 
     renderTrashedDataSources(sortColumn($dataSource, 'deletedAt', trashedDataSources, defaultOrder));
   })
   .on('click', '[data-trash-date]', function() {
+    if (bulkSourceOperation) {
+      return;
+    }
+
     var $dataSource = $(this);
     var defaultOrder = $(this).data('defaultOrder');
 
     renderTrashedDataSources(sortColumn($dataSource, 'updatedAt', trashedDataSources, defaultOrder));
   })
   .on('click', '[data-order-name]', function() {
+    if (bulkSourceOperation) {
+      return;
+    }
+
     var $dataSource = $(this);
     var defaultOrder = $(this).data('defaultOrder');
 
     renderDataSources(sortColumn($dataSource, 'name', dataSources, defaultOrder));
   })
   .on('click', '[data-trash-name]', function() {
+    if (bulkSourceOperation) {
+      return;
+    }
+
     var $dataSource = $(this);
     var defaultOrder = $(this).data('defaultOrder');
 
@@ -1426,11 +1729,11 @@ $('#app')
     currentDataSourceId = 0;
 
     $activeDataSourceTable = $('#data-sources');
-    $activeSortedColumn = $activeDataSourceTable.find('th.sorted');
 
     getDataSources();
   })
   .on('click', '[data-show-trash-source]', function() {
+    clearBulkSourceSelection();
     $('[data-show-trash-source]').addClass('active-source');
     $('[data-show-source]').removeClass('active-source');
 
@@ -1439,20 +1742,10 @@ $('#app')
     $initialSpinnerLoading.addClass('animated');
     $contents.addClass('hidden');
     $activeDataSourceTable = $('#trash-sources');
-    $activeSortedColumn = $activeDataSourceTable.children('thead .sorted');
 
     if (widgetData.context === 'app-overlay') {
-      var request = {
-        url: 'v1/data-sources/deleted/',
-        method: 'GET'
-      };
-
-      if (!$btnShowAllSource.hasClass('hidden')) {
-        request.data = { appId: widgetData.appId };
-      }
-
-      Fliplet.API.request(request).then(function(result) {
-        if (!result.dataSources.length) {
+      fetchTrashedSourcesForList(true).then(function(sources) {
+        if (!sources.length) {
           $noResults.removeClass('hidden');
           $noResults.addClass('show');
         }
@@ -1460,7 +1753,7 @@ $('#app')
         $('#data-sources').hide();
         $('#trash-sources').show();
 
-        var orderedDataSources = sortDataSources('deletedAt', 'asc', result.dataSources);
+        var orderedDataSources = sortDataSources('deletedAt', 'asc', sources);
 
         dataSourcesToSearch = orderedDataSources;
         trashedDataSources = _.sortBy(orderedDataSources, function(dataSource) {
@@ -1468,7 +1761,7 @@ $('#app')
         });
 
         renderTrashedDataSources(orderedDataSources);
-        toggleSortedIcon($activeDataSourceTable.children('thead').find('.sorted'));
+        toggleSortedIcon($activeDataSourceTable.find('thead .sorted'));
       });
 
       return;
@@ -1476,15 +1769,15 @@ $('#app')
 
     isShowingAll = false;
 
-    Fliplet.API.request('v1/data-sources/deleted/').then(function(result) {
-      if (!result.dataSources.length) {
+    fetchTrashedSourcesForList(true).then(function(sources) {
+      if (!sources.length) {
         $noDataSources.addClass('show');
       }
 
       $('#data-sources').hide();
       $('#trash-sources').show();
 
-      var orderedDataSources = sortDataSources('deletedAt', 'desc', result.dataSources);
+      var orderedDataSources = sortDataSources('deletedAt', 'desc', sources);
 
       dataSourcesToSearch = orderedDataSources;
       trashedDataSources = _.sortBy(orderedDataSources, function(dataSource) {
@@ -1493,11 +1786,18 @@ $('#app')
 
 
       renderTrashedDataSources(orderedDataSources);
-      toggleSortedIcon($activeDataSourceTable.children('thead').find('.sorted'));
+      toggleSortedIcon($activeDataSourceTable.find('thead .sorted'));
     });
   })
-  .on('click', '.sortable', function() {
-    toggleSortedIcon($(this));
+  .on('click', '[data-order-entries] button', function() {
+    if (bulkSourceOperation) {
+      return;
+    }
+
+    var $header = $(this).closest('th');
+
+    setColumnSort($header, 'desc');
+    sortRenderedEntryCounts($header.closest('table').children('tbody'));
   })
   .on('click', '[data-save]', function(event) {
     event.preventDefault();
@@ -1540,11 +1840,21 @@ $('#app')
   })
   .on('click', '[data-browse-source]', function(event) {
     event.preventDefault();
+
+    if (bulkSourceOperation) {
+      return;
+    }
+
     currentDataSourceId = $(this).closest('.data-source').data('id');
     browseDataSource(currentDataSourceId);
   })
   .on('click', '[data-restore-source]', function(event) {
     event.preventDefault();
+
+    if (bulkSourceOperation) {
+      return;
+    }
+
     currentDataSourceId = currentDataSourceId || $(this).closest('.data-source').data('id');
 
     var name = $(this).closest('.data-source').data('name');
@@ -1553,6 +1863,11 @@ $('#app')
   })
   .on('click', '[data-remove-source]', function(event) {
     event.preventDefault();
+
+    if (bulkSourceOperation) {
+      return;
+    }
+
     currentDataSourceId = currentDataSourceId || $(this).closest('.data-source').data('id');
 
     var name = $(this).closest('.data-source').data('name');
@@ -1561,6 +1876,10 @@ $('#app')
   })
   .on('click', '[data-ask-ai-source]', function(event) {
     event.preventDefault();
+
+    if (bulkSourceOperation) {
+      return;
+    }
 
     var dataSource = _.find(renderedDataSources, { id: $(this).closest('.data-source').data('id') });
 
@@ -1571,6 +1890,10 @@ $('#app')
   .on('click', '[data-add-to-project]', function(event) {
     event.preventDefault();
 
+    if (bulkSourceOperation) {
+      return;
+    }
+
     var dataSource = _.find(renderedDataSources, { id: $(this).closest('.data-source').data('id') });
 
     if (dataSource) {
@@ -1579,6 +1902,10 @@ $('#app')
   })
   .on('click', '[data-remove-from-project]', function(event) {
     event.preventDefault();
+
+    if (bulkSourceOperation) {
+      return;
+    }
 
     var dataSource = _.find(renderedDataSources, { id: $(this).closest('.data-source').data('id') });
 
@@ -1608,6 +1935,11 @@ $('#app')
   })
   .on('click', '[data-delete-source]', function(event) {
     event.preventDefault();
+
+    if (bulkSourceOperation) {
+      return;
+    }
+
     currentDataSourceId = currentDataSourceId || $(this).closest('.data-source').data('id');
 
     var usedAppsText = '';
@@ -1838,14 +2170,8 @@ $('#app')
       $noResults.addClass('show');
     }
 
-    var html = [];
-
     if ($('[data-show-trash-source]').hasClass('active-source')) {
-      search.forEach(function(dataSource) {
-        html.push(getTrashSourceRender(dataSource));
-      });
-
-      $trashedDataSources.html(html.join(''));
+      renderTrashedDataSources(search);
     } else {
       renderDataSources(search);
     }
