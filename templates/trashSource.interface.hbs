@@ -1,7 +1,9 @@
-<tr class="data-source" data-id="{{id}}" data-name="{{name}}">
+<tr class="data-source" data-id="{{id}}" data-entries-count="{{entriesCount}}" data-name="{{name}}">
+    <td class="data-source-select"><input type="checkbox" data-bulk-source-select aria-label="Select {{name}}"></td>
     <td class="data-source-id">{{id}}</td>
     <td class="data-source-name">{{name}}</td>
     <td class="data-source-apps">{{#each apps}} {{name}} {{#unless @last}},{{/unless}} {{/each}}</td>
+    <td class="data-source-entries">{{formatEntriesCount entriesCount}}</td>
     <td class="data-source-apps">{{momentCalendar updatedAt}}</td>
     <td class="data-source-apps">{{momentCalendar deletedAt}}</td>
     <td class="data-source-edit text-right">
