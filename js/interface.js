@@ -360,6 +360,12 @@ function renderError(options) {
 function fetchCurrentDataSourceDetails() {
   definitionEditor.setValue('');
   hooksEditor.setValue('');
+  $('#reviewer-accounts').val('');
+  // The reviewer code belongs to one data source, so never carry it over
+  $('#backdoor').text('');
+  $('.show-backdoor').removeClass('hidden');
+  $('.show-backdoor a').removeClass('disabled').text('Show code');
+  $('.hide-backdoor, .backdoor-code').removeClass('show');
 
   return Fliplet.DataSources.getById(currentDataSourceId, { cache: false }).then(function(dataSource) {
     $settings.find('#id').html(dataSource.id);
@@ -385,6 +391,10 @@ function fetchCurrentDataSourceDetails() {
     if (dataSource.hooks) {
       hooksEditor.setValue(JSON.stringify(dataSource.hooks, null, 2));
     }
+
+    var reviewerAccounts = _.get(dataSource, 'definition.reviewerAccounts');
+
+    $('#reviewer-accounts').val(Array.isArray(reviewerAccounts) ? reviewerAccounts.join('\n') : '');
   });
 }
 
@@ -2083,6 +2093,28 @@ $('#app')
       return;
     }
 
+    if (definition === null) {
+      definition = {};
+    }
+
+    if (typeof definition !== 'object' || Array.isArray(definition)) {
+      Fliplet.Navigate.popup({
+        popupTitle: 'Invalid settings',
+        popupMessage: 'Definition must be a JSON object'
+      });
+
+      return;
+    }
+
+    // The reviewer field wins over any reviewerAccounts typed in the definition JSON
+    var reviewerAccounts = _.uniq(_.compact(_.map($('#reviewer-accounts').val().split(/[\n,;]+/), _.trim)));
+
+    if (reviewerAccounts.length) {
+      definition.reviewerAccounts = reviewerAccounts;
+    } else {
+      delete definition.reviewerAccounts;
+    }
+
     try {
       hooks = JSON.parse(hooks);
     } catch (e) {
@@ -2181,19 +2213,25 @@ $('#app')
 
     $(this).addClass('disabled').text('Getting code...');
 
-    Fliplet.API.request('v1/data-sources/' + currentDataSourceId + '/validation-code')
+    var requestedDataSourceId = currentDataSourceId;
+
+    Fliplet.API.request('v1/data-sources/' + requestedDataSourceId + '/validation-code')
       .then(function(result) {
+        // Another data source was opened while this request was in flight
+        if (requestedDataSourceId !== currentDataSourceId) {
+          return;
+        }
+
         if (result.code) {
-          $settings.find('#backdoor').html(result.code);
-          $settings.find('#backdoor-eg').html(result.code);
+          $settings.find('#backdoor').text(result.code);
           $('.show-backdoor').addClass('hidden');
-          $('.show-backdoor a').removeClass('disabled').text('Show bypass code');
+          $('.show-backdoor a').removeClass('disabled').text('Show code');
           $('.hide-backdoor').addClass('show');
           $('.backdoor-code').addClass('show');
         }
       })
       .catch(function() {
-        $('.show-backdoor a').removeClass('disabled').text('Show bypass code');
+        $('.show-backdoor a').removeClass('disabled').text('Show code');
       });
   })
   .on('click', '#hide-backdoor', function(event) {
