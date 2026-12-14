@@ -54,6 +54,7 @@ var selectedTokenId;
 var selectedTokenName;
 var globalTimer;
 var dataSourceIsLive = false;
+var settingsLoadRevision = 0;
 var locale = navigator.language.indexOf('en') === 0 ? navigator.language : 'en';
 
 var DESCRIPTION_APP_UNKNOWN = 'Other...';
@@ -358,6 +359,17 @@ function renderError(options) {
 }
 
 function fetchCurrentDataSourceDetails() {
+  var dataSourceId = currentDataSourceId;
+  var revision = ++settingsLoadRevision;
+  var $saveSettings = $('[save-settings]');
+
+  // Save writes the whole form to currentDataSourceId, so a response that lands
+  // after the user opened another data source must not fill the form
+  function isStale() {
+    return revision !== settingsLoadRevision || dataSourceId !== currentDataSourceId;
+  }
+
+  $saveSettings.prop('disabled', true);
   definitionEditor.setValue('');
   hooksEditor.setValue('');
   $('#reviewer-accounts').val('');
@@ -367,7 +379,11 @@ function fetchCurrentDataSourceDetails() {
   $('.show-backdoor a').removeClass('disabled').text('Show code');
   $('.hide-backdoor, .backdoor-code').removeClass('show');
 
-  return Fliplet.DataSources.getById(currentDataSourceId, { cache: false }).then(function(dataSource) {
+  return Fliplet.DataSources.getById(dataSourceId, { cache: false }).then(function(dataSource) {
+    if (isStale()) {
+      return;
+    }
+
     $settings.find('#id').html(dataSource.id);
     $settings.find('[name="name"]').val(dataSource.name);
 
@@ -395,6 +411,13 @@ function fetchCurrentDataSourceDetails() {
     var reviewerAccounts = _.get(dataSource, 'definition.reviewerAccounts');
 
     $('#reviewer-accounts').val(Array.isArray(reviewerAccounts) ? reviewerAccounts.join('\n') : '');
+    $saveSettings.prop('disabled', false);
+  }, function(error) {
+    if (!isStale()) {
+      $saveSettings.prop('disabled', false);
+    }
+
+    return Promise.reject(error);
   });
 }
 
@@ -2067,6 +2090,11 @@ $('#app')
   })
   .on('submit', 'form[data-settings]', function(event) {
     event.preventDefault();
+
+    // Save stays disabled until the open data source's settings have loaded
+    if ($('[save-settings]').prop('disabled')) {
+      return;
+    }
 
     var name = $settings.find('#name').val().trim();
 
