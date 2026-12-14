@@ -55,6 +55,7 @@ var selectedTokenName;
 var globalTimer;
 var dataSourceIsLive = false;
 var settingsLoadRevision = 0;
+var accessRulesLoaded = false;
 var locale = navigator.language.indexOf('en') === 0 ? navigator.language : 'en';
 
 var DESCRIPTION_APP_UNKNOWN = 'Other...';
@@ -370,6 +371,14 @@ function fetchCurrentDataSourceDetails() {
   }
 
   $saveSettings.prop('disabled', true);
+
+  // Rules are saved to currentDataSourceId too, so drop the previous source's
+  // until this source's rules arrive
+  accessRulesLoaded = false;
+  currentDataSourceRules = null;
+  currentFinalRules = null;
+  $('#save-rules').addClass('hidden disabled');
+
   definitionEditor.setValue('');
   hooksEditor.setValue('');
   $('#reviewer-accounts').val('');
@@ -412,6 +421,14 @@ function fetchCurrentDataSourceDetails() {
 
     $('#reviewer-accounts').val(Array.isArray(reviewerAccounts) ? reviewerAccounts.join('\n') : '');
     $saveSettings.prop('disabled', false);
+
+    accessRulesLoaded = true;
+    $('#save-rules').removeClass('disabled');
+
+    // The rules tab may have been opened while loading
+    if ($('#access-rules').hasClass('active')) {
+      $('#show-access-rules').click();
+    }
   }, function(error) {
     if (!isStale()) {
       $saveSettings.prop('disabled', false);
@@ -2883,6 +2900,12 @@ $('#show-access-rules').click(function() {
   $tbody.html('');
   $accessRulesList.css('opacity', 0.5);
 
+  if (!accessRulesLoaded) {
+    $('#add-rules-dropdown, .managed-data-source-rules, .empty-data-source-rules, #access-rules-list table').addClass('hidden');
+
+    return;
+  }
+
   if (!currentDataSourceRules) {
     currentDataSourceRules = defaultAccessRules;
   }
@@ -3339,6 +3362,11 @@ function markDataSourceRulesUIWithChanges() {
 function updateDataSourceRules() {
   var $saveButton = $('#save-rules');
   var buttonLabel = $saveButton.html();
+
+  // Never write rules before the open data source's own rules have loaded
+  if (!accessRulesLoaded) {
+    return Promise.resolve();
+  }
 
   $saveButton.html('Saving...').addClass('disabled');
 
