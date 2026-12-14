@@ -377,6 +377,9 @@ function fetchCurrentDataSourceDetails() {
   accessRulesLoaded = false;
   currentDataSourceRules = null;
   currentFinalRules = null;
+  selectedTokenId = '';
+  filteredDataSources = [];
+  $('#specific-token-filter').addClass('hidden');
   $('#save-rules').addClass('hidden disabled');
 
   definitionEditor.setValue('');
@@ -2907,7 +2910,8 @@ $('#show-access-rules').click(function() {
   }
 
   if (!currentDataSourceRules) {
-    currentDataSourceRules = defaultAccessRules;
+    // A copy, so unsaved edits never become another data source's defaults
+    currentDataSourceRules = _.cloneDeep(defaultAccessRules);
   }
 
   currentDataSourceRules.forEach(function(rule) {
@@ -2935,7 +2939,14 @@ $('#show-access-rules').click(function() {
     }
   }
 
+  var renderRevision = settingsLoadRevision;
+
   getApps.then(function(apps) {
+    // A newer data source may have started loading while the apps were fetched
+    if (!accessRulesLoaded || renderRevision !== settingsLoadRevision) {
+      return;
+    }
+
     (selectedTokenId ? filteredDataSources : currentDataSourceRules).forEach(function(rule, index) {
       var tpl = Fliplet.Widget.Templates['templates.accessRule'];
 
