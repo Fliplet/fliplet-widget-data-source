@@ -2147,6 +2147,7 @@ $('#app')
     var bundle = $('#bundle-online').is(':checked') ? false : true;
     var definition = definitionEditor.getValue();
     var submittedDefinitionText = definition;
+    var submittedReviewersText = $('#reviewer-accounts').val();
     var hooks = hooksEditor.getValue();
 
     $settings.find('#name').parents(':eq(1)').removeClass('has-error');
@@ -2297,6 +2298,11 @@ $('#app')
             // Leave edits typed while the save was running in the editor
             if (definitionEditor.getValue() === submittedDefinitionText) {
               definitionEditor.setValue(JSON.stringify(savedDefinition, null, 2));
+            }
+
+            // Same for the reviewer list, so it matches what the next save compares against
+            if ($('#reviewer-accounts').val() === submittedReviewersText) {
+              $('#reviewer-accounts').val(Array.isArray(savedDefinition.reviewerAccounts) ? savedDefinition.reviewerAccounts.join('\n') : '');
             }
 
             // Update name on UI
