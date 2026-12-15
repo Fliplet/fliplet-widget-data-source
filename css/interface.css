@@ -324,6 +324,10 @@ a[data-back] {
   display: inline-block;
 }
 
+.settings-save-message {
+  margin-left: 10px;
+}
+
 .no-data-sources-found {
   display: none;
   text-align: center;

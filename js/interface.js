@@ -371,6 +371,7 @@ function fetchCurrentDataSourceDetails() {
   }
 
   $saveSettings.prop('disabled', true);
+  hideSettingsMessage();
 
   // Rules are saved to currentDataSourceId too, so drop the previous source's
   // until this source's rules arrive
@@ -439,6 +440,14 @@ function fetchCurrentDataSourceDetails() {
 
     return Promise.reject(error);
   });
+}
+
+function showSettingsMessage(html) {
+  $('[data-settings-message]').html(html).removeClass('hidden');
+}
+
+function hideSettingsMessage() {
+  $('[data-settings-message]').addClass('hidden').html('');
 }
 
 function fetchCurrentDataSourceUsers() {
@@ -1891,6 +1900,13 @@ $('#app')
   .on('click', '[save-settings]', function() {
     $('form[data-settings]').submit();
   })
+  .on('click', '[data-settings-reload]', function(event) {
+    event.preventDefault();
+
+    fetchCurrentDataSourceDetails().catch(function(error) {
+      showSettingsMessage('Settings couldn\'t be reloaded. ' + _.escape(Fliplet.parseError(error)));
+    });
+  })
   .on('click', '[data-browse-source]', function(event) {
     event.preventDefault();
 
@@ -2210,26 +2226,76 @@ $('#app')
       return;
     }
 
-    Fliplet.DataSources.update({
-      id: currentDataSourceId,
-      name: name,
-      bundle: bundle,
-      definition: definition,
-      hooks: hooks
-    })
-      .then(function() {
-        // Update name on UI
-        $('.editing-data-source-name').text(name);
+    var dataSourceId = currentDataSourceId;
+    var loadRevision = settingsLoadRevision;
+    var loadedDefinition = currentDataSourceDefinition || {};
 
-        // Return to parent widget if in overlay
-        if (widgetData.context === 'overlay') {
-          Fliplet.Studio.emit('close-overlay');
+    function isSameLoad() {
+      return loadRevision === settingsLoadRevision && dataSourceId === currentDataSourceId;
+    }
+
+    hideSettingsMessage();
+
+    // The API replaces the whole definition, so check nobody else changed it
+    // since this form loaded, or their changes (e.g. reviewer accounts) would be lost
+    Fliplet.DataSources.getById(dataSourceId, { cache: false, attributes: 'definition' })
+      .then(function(latest) {
+        var storedDefinition = (latest && latest.definition) || {};
+
+        // The grid saves column widths in the background, this editor's included,
+        // so they don't count as someone else's change
+        if (!_.isEqual(_.omit(storedDefinition, 'columnsWidths'), _.omit(loadedDefinition, 'columnsWidths'))) {
+          if (isSameLoad()) {
+            showSettingsMessage('This data source was changed by someone else. <a href="#" data-settings-reload>Reload</a> to see the latest settings.');
+          }
 
           return;
         }
 
-        // Go to entries
-        $('[aria-controls="entries"]').click();
+        // Keep the stored widths unless they were edited in the definition field
+        if (_.isEqual(definition.columnsWidths, loadedDefinition.columnsWidths)) {
+          if (storedDefinition.columnsWidths === undefined) {
+            delete definition.columnsWidths;
+          } else {
+            definition.columnsWidths = storedDefinition.columnsWidths;
+          }
+        }
+
+        return Fliplet.DataSources.update({
+          id: dataSourceId,
+          name: name,
+          bundle: bundle,
+          definition: definition,
+          hooks: hooks
+        })
+          .then(function() {
+            if (!isSameLoad()) {
+              return;
+            }
+
+            // The next save from this form compares against what it just saved,
+            // including any column widths taken from the stored copy
+            currentDataSourceDefinition = definition;
+            definitionEditor.setValue(JSON.stringify(definition, null, 2));
+
+            // Update name on UI
+            $('.editing-data-source-name').text(name);
+
+            // Return to parent widget if in overlay
+            if (widgetData.context === 'overlay') {
+              Fliplet.Studio.emit('close-overlay');
+
+              return;
+            }
+
+            // Go to entries
+            $('[aria-controls="entries"]').click();
+          });
+      })
+      .catch(function(error) {
+        if (isSameLoad()) {
+          showSettingsMessage('Settings weren\'t saved. ' + _.escape(Fliplet.parseError(error)));
+        }
       });
   })
   .on('input', '.search', function() {
