@@ -2247,11 +2247,14 @@ $('#app')
       .then(function(latest) {
         var storedDefinition = (latest && latest.definition) || {};
 
-        // The grid saves column widths in the background, this editor's included,
-        // so they don't count as someone else's change
-        if (!_.isEqual(_.omit(storedDefinition, 'columnsWidths'), _.omit(loadedDefinition, 'columnsWidths'))) {
+        // Not someone else's change: the grid saves column widths in the background,
+        // this editor's included, and the server sets hasScryptPasswords itself
+        // (and keeps it on save)
+        var ignoredKeys = ['columnsWidths', 'hasScryptPasswords'];
+
+        if (!_.isEqual(_.omit(storedDefinition, ignoredKeys), _.omit(loadedDefinition, ignoredKeys))) {
           if (isSameLoad()) {
-            showSettingsMessage('This data source was changed by someone else. <a href="#" data-settings-reload>Reload</a> to see the latest settings.');
+            showSettingsMessage('This data source was changed by someone else. <a href="#" data-settings-reload>Reload</a> to see the latest settings; your unsaved changes here will be lost.');
           }
 
           return;
@@ -2274,17 +2277,26 @@ $('#app')
           hooks: hooks
         })
           .then(function() {
+            // The API normalizes the definition it stores, so compare the next
+            // save against the stored copy rather than what was sent
+            return Fliplet.DataSources.getById(dataSourceId, { cache: false, attributes: 'definition' })
+              .then(function(saved) {
+                return (saved && saved.definition) || {};
+              }, function() {
+                // Already saved; at worst the next save is refused as a change by someone else
+                return definition;
+              });
+          })
+          .then(function(savedDefinition) {
             if (!isSameLoad()) {
               return;
             }
 
-            // The next save from this form compares against what it just saved,
-            // including any column widths taken from the stored copy
-            currentDataSourceDefinition = definition;
+            currentDataSourceDefinition = savedDefinition;
 
             // Leave edits typed while the save was running in the editor
             if (definitionEditor.getValue() === submittedDefinitionText) {
-              definitionEditor.setValue(JSON.stringify(definition, null, 2));
+              definitionEditor.setValue(JSON.stringify(savedDefinition, null, 2));
             }
 
             // Update name on UI
