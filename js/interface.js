@@ -866,12 +866,16 @@ function saveCurrentData() {
 
   var widths = trimColumns(table.getColWidths());
 
-  // Update column sizes in background
-  Fliplet.DataSources.getById(currentDataSourceId).then(function(dataSource) {
-    dataSource.definition = dataSource.definition || {};
-    dataSource.definition.columnsWidths = widths;
+  var widthsDataSourceId = currentDataSourceId;
 
-    return Fliplet.DataSources.update(currentDataSourceId, { definition: dataSource.definition });
+  // Update column sizes in background. The definition is written whole, so read
+  // it fresh and change only the widths, never writing back a stale copy.
+  Fliplet.DataSources.getById(widthsDataSourceId, { cache: false, attributes: 'definition' }).then(function(dataSource) {
+    var definition = dataSource.definition || {};
+
+    definition.columnsWidths = widths;
+
+    return Fliplet.DataSources.update(widthsDataSourceId, { definition: definition });
   }).catch(console.error);
 
   currentDataSourceUpdatedAt = TD(new Date(), { format: 'lll', locale: locale });
