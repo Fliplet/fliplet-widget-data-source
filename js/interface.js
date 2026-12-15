@@ -2146,6 +2146,7 @@ $('#app')
 
     var bundle = $('#bundle-online').is(':checked') ? false : true;
     var definition = definitionEditor.getValue();
+    var submittedDefinitionText = definition;
     var hooks = hooksEditor.getValue();
 
     $settings.find('#name').parents(':eq(1)').removeClass('has-error');
@@ -2280,7 +2281,11 @@ $('#app')
             // The next save from this form compares against what it just saved,
             // including any column widths taken from the stored copy
             currentDataSourceDefinition = definition;
-            definitionEditor.setValue(JSON.stringify(definition, null, 2));
+
+            // Leave edits typed while the save was running in the editor
+            if (definitionEditor.getValue() === submittedDefinitionText) {
+              definitionEditor.setValue(JSON.stringify(definition, null, 2));
+            }
 
             // Update name on UI
             $('.editing-data-source-name').text(name);
