@@ -103,12 +103,18 @@ this["Fliplet"]["Widget"]["Templates"]["templates.dataSource"] = Handlebars.temp
 
   return "<tr class=\"data-source\" data-id=\""
     + alias4(((helper = (helper = helpers.id || (depth0 != null ? depth0.id : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"id","hash":{},"data":data}) : helper)))
-    + "\">\n    <td class=\"data-source-id\">"
+    + "\" data-entries-count=\""
+    + alias4(((helper = (helper = helpers.entriesCount || (depth0 != null ? depth0.entriesCount : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"entriesCount","hash":{},"data":data}) : helper)))
+    + "\">\n    <td class=\"data-source-select\"><input type=\"checkbox\" data-bulk-source-select aria-label=\"Select "
+    + alias4(((helper = (helper = helpers.name || (depth0 != null ? depth0.name : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"name","hash":{},"data":data}) : helper)))
+    + "\"></td>\n    <td class=\"data-source-id\">"
     + alias4(((helper = (helper = helpers.id || (depth0 != null ? depth0.id : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"id","hash":{},"data":data}) : helper)))
     + "</td>\n    <td class=\"data-source-name\"><span class=\"data-source-text\" data-browse-source>"
     + alias4(((helper = (helper = helpers.name || (depth0 != null ? depth0.name : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"name","hash":{},"data":data}) : helper)))
     + "</span></td>\n    <td class=\"data-source-apps\">"
     + ((stack1 = helpers.each.call(alias1,(depth0 != null ? depth0.apps : depth0),{"name":"each","hash":{},"fn":container.program(1, data, 0),"inverse":container.noop,"data":data})) != null ? stack1 : "")
+    + "</td>\n    <td class=\"data-source-entries\">"
+    + alias4((helpers.formatEntriesCount || (depth0 && depth0.formatEntriesCount) || alias2).call(alias1,(depth0 != null ? depth0.entriesCount : depth0),{"name":"formatEntriesCount","hash":{},"data":data}))
     + "</td>\n    <td>"
     + ((stack1 = helpers["if"].call(alias1,(depth0 != null ? depth0.bundle : depth0),{"name":"if","hash":{},"fn":container.program(4, data, 0),"inverse":container.noop,"data":data})) != null ? stack1 : "")
     + "</td>\n    <td class=\"data-source-apps\">"
@@ -139,14 +145,20 @@ this["Fliplet"]["Widget"]["Templates"]["templates.trashSource"] = Handlebars.tem
 
   return "<tr class=\"data-source\" data-id=\""
     + alias4(((helper = (helper = helpers.id || (depth0 != null ? depth0.id : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"id","hash":{},"data":data}) : helper)))
+    + "\" data-entries-count=\""
+    + alias4(((helper = (helper = helpers.entriesCount || (depth0 != null ? depth0.entriesCount : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"entriesCount","hash":{},"data":data}) : helper)))
     + "\" data-name=\""
     + alias4(((helper = (helper = helpers.name || (depth0 != null ? depth0.name : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"name","hash":{},"data":data}) : helper)))
-    + "\">\n    <td class=\"data-source-id\">"
+    + "\">\n    <td class=\"data-source-select\"><input type=\"checkbox\" data-bulk-source-select aria-label=\"Select "
+    + alias4(((helper = (helper = helpers.name || (depth0 != null ? depth0.name : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"name","hash":{},"data":data}) : helper)))
+    + "\"></td>\n    <td class=\"data-source-id\">"
     + alias4(((helper = (helper = helpers.id || (depth0 != null ? depth0.id : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"id","hash":{},"data":data}) : helper)))
     + "</td>\n    <td class=\"data-source-name\">"
     + alias4(((helper = (helper = helpers.name || (depth0 != null ? depth0.name : depth0)) != null ? helper : alias2),(typeof helper === alias3 ? helper.call(alias1,{"name":"name","hash":{},"data":data}) : helper)))
     + "</td>\n    <td class=\"data-source-apps\">"
     + ((stack1 = helpers.each.call(alias1,(depth0 != null ? depth0.apps : depth0),{"name":"each","hash":{},"fn":container.program(1, data, 0),"inverse":container.noop,"data":data})) != null ? stack1 : "")
+    + "</td>\n    <td class=\"data-source-entries\">"
+    + alias4((helpers.formatEntriesCount || (depth0 && depth0.formatEntriesCount) || alias2).call(alias1,(depth0 != null ? depth0.entriesCount : depth0),{"name":"formatEntriesCount","hash":{},"data":data}))
     + "</td>\n    <td class=\"data-source-apps\">"
     + alias4((helpers.momentCalendar || (depth0 && depth0.momentCalendar) || alias2).call(alias1,(depth0 != null ? depth0.updatedAt : depth0),{"name":"momentCalendar","hash":{},"data":data}))
     + "</td>\n    <td class=\"data-source-apps\">"

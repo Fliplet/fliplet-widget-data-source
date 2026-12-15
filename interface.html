@@ -11,12 +11,12 @@
       <div class="col-xs-12">
         <div id="contents" class="hidden">
           <div class="row">
-            <div class="col-sm-8">
+            <div class="col-sm-6 col-md-8">
               <button data-create-source class="btn-round btn btn-primary">Create new data source</button>
               <button data-show-all-source class="btn-round btn btn-secondary hidden">Show all data sources</button>
               <button data-app-source class="btn-round btn btn-secondary hidden">Show project's data sources</button>
             </div>
-            <div class="flex col-sm-4">
+            <div class="flex col-sm-6 col-md-4">
               <button data-show-source class="active-source btn-round btn">All</button>
               <button data-show-trash-source class="btn-round spaced btn">Trash</button>
               <input class="search input-round pull-right form-control" type="search" placeholder="Search data sources" />
@@ -25,14 +25,25 @@
               </a>
             </div>
           </div>
+          <div class="data-source-bulk-actions hidden" data-bulk-source-toolbar>
+            <span role="status" data-bulk-source-status></span>
+            <button type="button" class="btn btn-default" data-bulk-source-action="trash">Move to trash</button>
+            <button type="button" class="btn btn-default hidden" data-bulk-source-action="restore">Restore</button>
+            <button type="button" class="btn btn-danger hidden" data-bulk-source-action="delete">Delete forever</button>
+            <button type="button" class="btn btn-link" data-bulk-source-clear>Clear selection</button>
+          </div>
           <table class="table-hover data-source-table" id="data-sources">
             <thead>
               <tr>
+                <th class="data-source-select"><input type="checkbox" data-bulk-source-all aria-label="Select visible data sources"></th>
                 <th width="100">ID</th>
                 <th class="asc sortable" data-order-name data-default-order="asc">
                   Data source
                 </th>
                 <th>Used by projects</th>
+                <th class="data-source-entries desc" data-order-entries>
+                  <button type="button" class="data-source-entries-sort">Entries</button>
+                </th>
                 <th width="200">Available offline</th>
                 <th width="200" class="desc sortable sorted" data-order-date data-default-order="desc">
                   Last updated
@@ -46,11 +57,15 @@
           <table class="table-hover data-source-table" id="trash-sources">
             <thead>
               <tr>
+                <th class="data-source-select"><input type="checkbox" data-bulk-source-all aria-label="Select visible data sources"></th>
                 <th width="100">ID</th>
                 <th class="asc sortable" data-trash-name data-default-order="asc">
                   Data source
                 </th>
                 <th>Used by projects</th>
+                <th class="data-source-entries desc" data-order-entries>
+                  <button type="button" class="data-source-entries-sort">Entries</button>
+                </th>
                 <th width="200" class="desc sortable" data-trash-date data-default-order="desc">
                   Last updated
                 </th>
