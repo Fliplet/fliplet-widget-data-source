@@ -2150,6 +2150,16 @@ $('#app')
 
         // Go to entries
         $('[aria-controls="entries"]').click();
+      })
+      .catch(function(error) {
+        if (error && Fliplet.Error.isHandled(error)) {
+          return;
+        }
+
+        Fliplet.Modal.alert({
+          title: 'Could not save data source settings',
+          message: _.escape(Fliplet.parseError(error, 'Please try again.'))
+        });
       });
   })
   .on('input', '.search', function() {
