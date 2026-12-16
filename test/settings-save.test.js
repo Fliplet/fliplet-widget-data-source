@@ -131,7 +131,7 @@ async function loadSettings(storedName) {
   context.currentDataSourceId = 46;
   await context.fetchCurrentDataSourceDetails();
 
-  return {
+  const settings = {
     updates,
     alerts,
     name: () => name,
@@ -146,6 +146,8 @@ async function loadSettings(storedName) {
       await new Promise(resolve => setImmediate(resolve));
     }
   };
+
+  return settings;
 }
 
 test('offline settings omit an untouched legacy name and preserve its spacing', async function() {
