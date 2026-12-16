@@ -363,7 +363,9 @@ function fetchCurrentDataSourceDetails() {
 
   return Fliplet.DataSources.getById(currentDataSourceId, { cache: false }).then(function(dataSource) {
     $settings.find('#id').html(dataSource.id);
-    $settings.find('[name="name"]').val(dataSource.name);
+    var $name = $settings.find('#name');
+
+    $name.val(dataSource.name).data('savedName', $name.val());
 
     $('#bundle-online').prop('checked', dataSource.bundle === false);
 
@@ -2058,10 +2060,13 @@ $('#app')
   .on('submit', 'form[data-settings]', function(event) {
     event.preventDefault();
 
-    var name = $settings.find('#name').val().trim();
+    var $name = $settings.find('#name');
+    var inputName = $name.val();
+    var nameChanged = inputName !== $name.data('savedName');
+    var name = inputName.trim();
 
-    if (!name) {
-      $settings.find('#name').parents(':eq(1)').addClass('has-error');
+    if (nameChanged && !name) {
+      $name.parents(':eq(1)').addClass('has-error');
 
       return;
     }
@@ -2070,7 +2075,7 @@ $('#app')
     var definition = definitionEditor.getValue();
     var hooks = hooksEditor.getValue();
 
-    $settings.find('#name').parents(':eq(1)').removeClass('has-error');
+    $name.parents(':eq(1)').removeClass('has-error');
 
     try {
       definition = JSON.parse(definition);
@@ -2130,16 +2135,33 @@ $('#app')
       return;
     }
 
-    Fliplet.DataSources.update({
-      id: currentDataSourceId,
-      name: name,
+    var dataSourceId = currentDataSourceId;
+    var settings = {
+      id: dataSourceId,
       bundle: bundle,
       definition: definition,
       hooks: hooks
-    })
+    };
+
+    if (nameChanged) {
+      settings.name = name;
+    }
+
+    Fliplet.DataSources.update(settings)
       .then(function() {
-        // Update name on UI
-        $('.editing-data-source-name').text(name);
+        if (currentDataSourceId !== dataSourceId) {
+          return;
+        }
+
+        if (nameChanged) {
+          $name.data('savedName', name);
+
+          if ($name.val() === inputName) {
+            $name.val(name);
+          }
+
+          $('.editing-data-source-name').text(name);
+        }
 
         // Return to parent widget if in overlay
         if (widgetData.context === 'overlay') {
