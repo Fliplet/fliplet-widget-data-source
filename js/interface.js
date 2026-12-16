@@ -362,8 +362,10 @@ function fetchCurrentDataSourceDetails() {
   hooksEditor.setValue('');
 
   return Fliplet.DataSources.getById(currentDataSourceId, { cache: false }).then(function(dataSource) {
+    var $name = $settings.find('#name');
+
     $settings.find('#id').html(dataSource.id);
-    $settings.find('[name="name"]').val(dataSource.name);
+    $name.val(dataSource.name).data('savedName', $name.val());
 
     $('#bundle-online').prop('checked', dataSource.bundle === false);
 
@@ -2058,10 +2060,19 @@ $('#app')
   .on('submit', 'form[data-settings]', function(event) {
     event.preventDefault();
 
-    var name = $settings.find('#name').val().trim();
+    var $saveButton = $('[save-settings]');
 
-    if (!name) {
-      $settings.find('#name').parents(':eq(1)').addClass('has-error');
+    if ($saveButton.prop('disabled')) {
+      return;
+    }
+
+    var $name = $settings.find('#name');
+    var inputName = $name.val();
+    var nameChanged = inputName !== $name.data('savedName');
+    var name = inputName.trim();
+
+    if (nameChanged && !name) {
+      $name.parents(':eq(1)').addClass('has-error');
 
       return;
     }
@@ -2070,7 +2081,7 @@ $('#app')
     var definition = definitionEditor.getValue();
     var hooks = hooksEditor.getValue();
 
-    $settings.find('#name').parents(':eq(1)').removeClass('has-error');
+    $name.parents(':eq(1)').removeClass('has-error');
 
     try {
       definition = JSON.parse(definition);
@@ -2130,16 +2141,44 @@ $('#app')
       return;
     }
 
-    Fliplet.DataSources.update({
-      id: currentDataSourceId,
-      name: name,
+    var dataSourceId = currentDataSourceId;
+    var settings = {
+      id: dataSourceId,
       bundle: bundle,
       definition: definition,
       hooks: hooks
-    })
+    };
+
+    if (nameChanged) {
+      settings.name = name;
+    }
+
+    $saveButton.prop('disabled', true);
+
+    Promise.resolve()
       .then(function() {
-        // Update name on UI
-        $('.editing-data-source-name').text(name);
+        return Fliplet.DataSources.update(settings);
+      })
+      .then(function() {
+        if (currentDataSourceId !== dataSourceId) {
+          return;
+        }
+
+        var hasNewerNameEdit = $name.val() !== inputName;
+
+        if (nameChanged) {
+          $name.data('savedName', name);
+
+          if (!hasNewerNameEdit) {
+            $name.val(name);
+          }
+
+          $('.editing-data-source-name').text(name);
+        }
+
+        if (hasNewerNameEdit) {
+          return;
+        }
 
         // Return to parent widget if in overlay
         if (widgetData.context === 'overlay') {
@@ -2150,6 +2189,19 @@ $('#app')
 
         // Go to entries
         $('[aria-controls="entries"]').click();
+      })
+      .catch(function(error) {
+        if (error && Fliplet.Error.isHandled(error)) {
+          return;
+        }
+
+        Fliplet.Modal.alert({
+          title: 'Could not save data source settings',
+          message: _.escape(Fliplet.parseError(error, 'Please try again.'))
+        });
+      })
+      .finally(function() {
+        $saveButton.prop('disabled', false);
       });
   })
   .on('input', '.search', function() {
