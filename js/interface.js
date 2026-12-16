@@ -362,9 +362,9 @@ function fetchCurrentDataSourceDetails() {
   hooksEditor.setValue('');
 
   return Fliplet.DataSources.getById(currentDataSourceId, { cache: false }).then(function(dataSource) {
-    $settings.find('#id').html(dataSource.id);
     var $name = $settings.find('#name');
 
+    $settings.find('#id').html(dataSource.id);
     $name.val(dataSource.name).data('savedName', $name.val());
 
     $('#bundle-online').prop('checked', dataSource.bundle === false);
@@ -2060,6 +2060,12 @@ $('#app')
   .on('submit', 'form[data-settings]', function(event) {
     event.preventDefault();
 
+    var $saveButton = $('[save-settings]');
+
+    if ($saveButton.prop('disabled')) {
+      return;
+    }
+
     var $name = $settings.find('#name');
     var inputName = $name.val();
     var nameChanged = inputName !== $name.data('savedName');
@@ -2147,20 +2153,31 @@ $('#app')
       settings.name = name;
     }
 
-    Fliplet.DataSources.update(settings)
+    $saveButton.prop('disabled', true);
+
+    Promise.resolve()
+      .then(function() {
+        return Fliplet.DataSources.update(settings);
+      })
       .then(function() {
         if (currentDataSourceId !== dataSourceId) {
           return;
         }
 
+        var hasNewerNameEdit = $name.val() !== inputName;
+
         if (nameChanged) {
           $name.data('savedName', name);
 
-          if ($name.val() === inputName) {
+          if (!hasNewerNameEdit) {
             $name.val(name);
           }
 
           $('.editing-data-source-name').text(name);
+        }
+
+        if (hasNewerNameEdit) {
+          return;
         }
 
         // Return to parent widget if in overlay
@@ -2182,6 +2199,9 @@ $('#app')
           title: 'Could not save data source settings',
           message: _.escape(Fliplet.parseError(error, 'Please try again.'))
         });
+      })
+      .finally(function() {
+        $saveButton.prop('disabled', false);
       });
   })
   .on('input', '.search', function() {

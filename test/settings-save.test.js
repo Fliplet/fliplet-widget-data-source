@@ -16,6 +16,7 @@ async function loadSettings(storedName) {
   let online = false;
   let heading = storedName;
   let entriesOpened = 0;
+  let saveDisabled = false;
   let save = () => Promise.resolve();
 
   const inert = {
@@ -69,6 +70,17 @@ async function loadSettings(storedName) {
     prop(key, value) {
       assert.equal(key, 'checked');
       online = value;
+    }
+  });
+  fields.set('[save-settings]', {
+    prop(key, value) {
+      assert.equal(key, 'disabled');
+
+      if (arguments.length === 1) {
+        return saveDisabled;
+      }
+
+      saveDisabled = value;
     }
   });
   fields.set('.editing-data-source-name', {
@@ -125,6 +137,7 @@ async function loadSettings(storedName) {
     name: () => name,
     heading: () => heading,
     entriesOpened: () => entriesOpened,
+    saveDisabled: () => saveDisabled,
     enableOffline: () => { online = false; },
     editName: value => { name = value; },
     respondWith: handler => { save = handler; },
@@ -135,7 +148,7 @@ async function loadSettings(storedName) {
   };
 }
 
-test('offline settings omit an untouched legacy name and preserve its spacing', async () => {
+test('offline settings omit an untouched legacy name and preserve its spacing', async function() {
   const widget = await loadSettings(' Directory ');
 
   widget.enableOffline();
@@ -149,7 +162,7 @@ test('offline settings omit an untouched legacy name and preserve its spacing', 
   assert.equal(widget.entriesOpened(), 1);
 });
 
-test('a rejected rename remains editable and can be retried before subsequent saves omit the name', async () => {
+test('a rejected rename remains editable and can be retried before subsequent saves omit the name', async function() {
   const widget = await loadSettings(' Directory ');
 
   widget.editName('  New directory  ');
@@ -161,6 +174,7 @@ test('a rejected rename remains editable and can be retried before subsequent sa
   assert.equal(widget.name(), '  New directory  ');
   assert.equal(widget.heading(), ' Directory ');
   assert.equal(widget.entriesOpened(), 0);
+  assert.equal(widget.saveDisabled(), false);
 
   widget.respondWith(() => Promise.resolve());
   await widget.submit();
@@ -173,7 +187,7 @@ test('a rejected rename remains editable and can be retried before subsequent sa
   assert.equal(widget.entriesOpened(), 2);
 });
 
-test('a successful rename keeps a newer edit in the settings field', async () => {
+test('a successful rename keeps a newer edit in the settings field', async function() {
   const widget = await loadSettings('Directory');
   let completeSave;
 
@@ -186,9 +200,42 @@ test('a successful rename keeps a newer edit in the settings field', async () =>
 
   assert.equal(widget.name(), 'Second name');
   assert.equal(widget.heading(), 'First name');
+  assert.equal(widget.entriesOpened(), 0);
   widget.respondWith(() => Promise.resolve());
   await widget.submit();
 
   assert.equal(widget.updates[1].name, 'Second name');
   assert.equal(widget.heading(), 'Second name');
+});
+
+test('a rename blocks overlapping submits and a later save can restore the original name', async function() {
+  const widget = await loadSettings('Original');
+  let completeSave;
+  const pendingSave = new Promise(resolve => { completeSave = resolve; });
+
+  widget.editName('New name');
+  widget.respondWith(() => pendingSave);
+  await widget.submit();
+  widget.editName('Original');
+  await widget.submit();
+
+  assert.equal(widget.updates.length, 1);
+  assert.equal(widget.updates[0].name, 'New name');
+  assert.equal(widget.saveDisabled(), true);
+
+  completeSave();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(widget.saveDisabled(), false);
+  assert.equal(widget.entriesOpened(), 0);
+  assert.equal(widget.name(), 'Original');
+  assert.equal(widget.heading(), 'New name');
+
+  widget.respondWith(() => Promise.resolve());
+  await widget.submit();
+
+  assert.equal(widget.updates.length, 2);
+  assert.equal(widget.updates[1].name, 'Original');
+  assert.equal(widget.entriesOpened(), 1);
+  assert.equal(widget.heading(), 'Original');
 });
