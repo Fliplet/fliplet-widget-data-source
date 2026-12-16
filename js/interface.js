@@ -1,4 +1,4 @@
-/* global EntryDiff, CommitNotice, ProjectLinks, DataSourceLifecycle */
+/* global EntryDiff, CommitNotice, SignOutEverywhere, setSignOutEverywhereDataSource, ProjectLinks, DataSourceLifecycle */
 var $initialSpinnerLoading = $('.spinner-holder');
 var $contents = $('#contents');
 var $sourceContents = $('#source-contents');
@@ -357,6 +357,28 @@ function renderError(options) {
   });
 }
 
+/**
+ * Show "Sign out everywhere" for a data source the app uses but does not own,
+ * once the apps that use it are known (DEV-2625 FUNC-007).
+ * @param {Object} dataSource - Data source as getById returned it
+ * @returns {Promise} Never rejects
+ */
+function checkSignOutEverywhereAppUse(dataSource) {
+  return SignOutEverywhere.findAppsUsing({
+    Fliplet: Fliplet,
+    appId: widgetData.appId,
+    dataSource: dataSource,
+    listed: allDataSources
+  }).then(function(apps) {
+    // Another data source may have been opened meanwhile
+    if (!apps || String(currentDataSourceId) !== String(dataSource.id)) {
+      return;
+    }
+
+    setSignOutEverywhereDataSource(_.assign({}, dataSource, { apps: apps }));
+  });
+}
+
 function fetchCurrentDataSourceDetails() {
   definitionEditor.setValue('');
   hooksEditor.setValue('');
@@ -371,6 +393,8 @@ function fetchCurrentDataSourceDetails() {
     currentDataSourceRules = dataSource.accessRules;
     currentFinalRules = dataSource.accessRules;
     currentDataSourceDefinition = dataSource.definition || {};
+    setSignOutEverywhereDataSource(dataSource);
+    checkSignOutEverywhereAppUse(dataSource);
 
     if (dataSource.apps && dataSource.apps.length > 0) {
       dataSourceIsLive = _.some(dataSource.apps, function(app) {
@@ -671,7 +695,14 @@ function fetchCurrentDataSourceVersions() {
 }
 
 Fliplet.Widget.onSaveRequest(function() {
-  saveCurrentData().then(Fliplet.Widget.complete);
+  saveCurrentData().catch(function(error) {
+    // Let the grid know the save is over, then fail as before
+    if (table) {
+      table.onSaveError();
+    }
+
+    throw error;
+  }).then(Fliplet.Widget.complete);
 });
 
 /**
@@ -893,6 +924,8 @@ function windowResized() {
 
 function browseDataSource(id) {
   currentDataSourceId = id;
+  // Until its details load, nothing is known about this data source
+  setSignOutEverywhereDataSource(null);
   $contents.addClass('hidden');
   $('.settings-btns').removeClass('active');
 

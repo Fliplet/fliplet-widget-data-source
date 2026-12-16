@@ -1,10 +1,24 @@
-/* global GridSort */
+/* global GridSort, SignOutEverywhere, widgetData */
 var hot;
 var copyPastePlugin;
 var spreadsheetData;
 var colWidths = [];
 var HistoryStack = Fliplet.Registry.get('history-stack');
 var s = [1, 0, 1, 0]; // Stores current selection to use for toolbar
+var signOutEverywhereBusy = false; // Set while a "Sign out everywhere" request runs
+var signOutEverywhereSaving = false; // Set while the grid is being saved
+// The data source on screen, as far as "Sign out everywhere" is concerned:
+// { id, definition, hooks, usedByApp }. Set once its details have loaded.
+var signOutEverywhereDataSource = null;
+// What the grid had selected when the mouse went down on the button, with the
+// grid it was read from. The button falls back to this because pressing the
+// mouse on a toolbar button is a click outside #hot, and Handsontable's
+// outsideClickDeselects (on by default, never set here) clears the selection on
+// that mousedown, before the click handler runs. Handsontable binds that
+// deselect to document.documentElement, so a handler on the button itself runs
+// first - which is why the selection is read here and not from the selection
+// hooks: the button never has to trust a hook to have reported a range.
+var signOutEverywhereSelection = { grid: null, selection: undefined, rangeCount: 0 };
 
 // eslint-disable-next-line no-unused-vars
 function spreadsheet(options) {
@@ -655,8 +669,27 @@ function spreadsheet(options) {
         });
       }
     },
+    // A selection grows while it is being made (Shift and an arrow key, a drag):
+    // the button has to follow it, not only its end. Only how the button LOOKS
+    // depends on this: what it acts on is read from the grid again when the
+    // mouse goes down on it, so a step these hooks missed is still refused.
+    afterSelection: function() {
+      // The grid has answered for itself, so a snapshot taken for an earlier
+      // press is out of date
+      clearSignOutEverywhereSelection();
+
+      updateSignOutEverywhere();
+    },
     afterSelectionEnd: function(r, c, r2, c2) {
       s = [r, c, r2, c2];
+
+      updateSignOutEverywhere();
+    },
+    // Nothing is selected any more, so the button must not stay enabled. Safe
+    // for the button's own press: its mousedown handler takes the snapshot
+    // before Handsontable clears the selection.
+    afterDeselect: function() {
+      updateSignOutEverywhere();
     },
     beforeKeyDown: function(event) {
       var editor = hot.getActiveEditor();
@@ -691,6 +724,9 @@ function spreadsheet(options) {
   }
 
   hot = new Handsontable(document.getElementById('hot'), hotSettings);
+
+  // Nothing is selected in a new grid, so the button must not keep the state of the last one
+  updateSignOutEverywhere();
 
   // Initialize colWidths if they wasn't stored locally
   if (!colWidths || !colWidths.length) {
@@ -983,16 +1019,19 @@ function spreadsheet(options) {
   }
 
   function onSave() {
+    setSignOutEverywhereSaving(true);
     $('.save-btn').addClass('hidden');
     $('.data-save-status').removeClass('hidden').html('Saving...');
   }
 
   function onSaveComplete() {
+    setSignOutEverywhereSaving(false);
     // Update save status
     $('.data-save-status').html('All changes saved!');
   }
 
   function onSaveError() {
+    setSignOutEverywhereSaving(false);
     // Update save status on error
     $('.data-save-status').addClass('hidden').html('');
   }
@@ -1003,6 +1042,8 @@ function spreadsheet(options) {
 
   function setChanges(value) {
     dataHasChanges = typeof value !== 'undefined' ? !!value : false;
+
+    updateSignOutEverywhere();
   }
 
   /**
@@ -1085,6 +1126,11 @@ function spreadsheet(options) {
 
       // Nullify reference so external callers can guard with `if (!hot)`
       hot = null;
+
+      // Hold no reference to the grid that has just gone
+      clearSignOutEverywhereSelection();
+
+      updateSignOutEverywhere();
 
       return;
     },
@@ -1372,6 +1418,176 @@ document.addEventListener('keydown', function(event) {
   }
 });
 
+var NO_SELECTION = { selection: undefined, rangeCount: 0 };
+
+/**
+ * Drop the snapshot the button reads, so the grid answers on its own again.
+ * @returns {undefined}
+ */
+function clearSignOutEverywhereSelection() {
+  signOutEverywhereSelection = { grid: null, selection: undefined, rangeCount: 0 };
+}
+
+/**
+ * Take a snapshot of what the grid reports as selected, for the button to read
+ * later. Called when the mouse goes down on the button, which is before
+ * Handsontable clears the selection, so the snapshot is the grid's own answer
+ * at that moment rather than whatever a hook last reported.
+ * @returns {undefined}
+ */
+function captureSignOutEverywhereSelection() {
+  var read = NO_SELECTION;
+
+  if (hot) {
+    try {
+      read = SignOutEverywhere.readSelection(hot.getSelected());
+    } catch (e) {
+      // A grid that cannot be read has nothing selected
+      read = NO_SELECTION;
+    }
+  }
+
+  signOutEverywhereSelection = {
+    grid: hot,
+    selection: read.selection,
+    rangeCount: read.rangeCount
+  };
+}
+
+/**
+ * Get the selection the "Sign out everywhere" button acts on.
+ *
+ * The grid on screen is asked first, which is the answer whenever the selection
+ * survived - the button activated from the keyboard, say. Only when the grid
+ * reports nothing does the snapshot stand in: pressing the mouse on a toolbar
+ * button is a click outside #hot, and that mousedown deselects before the click
+ * handler runs, so without the fallback the button could never act on a mouse
+ * click. Both readings come from the grid, never from a hook.
+ *
+ * The snapshot answers the one click the mousedown that took it leads to: the
+ * click clears it, as does any new or cleared selection, so nothing here
+ * outlives the press it belongs to.
+ * @returns {Object} { selection: Array|undefined, rangeCount: Number }
+ */
+function getSignOutEverywhereSelection() {
+  if (!hot) {
+    return NO_SELECTION;
+  }
+
+  var live = NO_SELECTION;
+
+  try {
+    live = SignOutEverywhere.readSelection(hot.getSelected());
+  } catch (e) {
+    // A grid that cannot be read has nothing selected
+    return NO_SELECTION;
+  }
+
+  if (live.rangeCount > 0) {
+    return live;
+  }
+
+  if (signOutEverywhereSelection.grid !== hot) {
+    return NO_SELECTION;
+  }
+
+  return signOutEverywhereSelection;
+}
+
+/**
+ * Get the entry the "Sign out everywhere" button acts on: the selected row,
+ * when exactly one row is selected and it has been saved.
+ * @param {Object} [selected] - Selection already read, instead of reading it again
+ * @returns {Number|undefined} Entry ID
+ */
+function getSignOutEverywhereEntryId(selected) {
+  selected = selected || getSignOutEverywhereSelection();
+
+  try {
+    return SignOutEverywhere.getSelectedEntryId({
+      selection: selected.selection,
+      rangeCount: selected.rangeCount,
+      getRowId: function(visualRow) {
+        // Rows keep their entry ID on the source array. A row added in the grid
+        // has none until it is saved and the data source is reloaded.
+        var row = hot.getSourceDataAtRow(hot.toPhysicalRow(visualRow));
+
+        return row && row.id;
+      }
+    });
+  } catch (e) {
+    // A grid that cannot be read names no row
+    return;
+  }
+}
+
+/**
+ * Get the state of the "Sign out everywhere" button.
+ * @param {Number} [entryId] - Selected entry
+ * @returns {Object} { visible: Boolean, enabled: Boolean }
+ */
+function getSignOutEverywhereState(entryId) {
+  var dataSource = signOutEverywhereDataSource;
+  // The ID on screen may be held as a number or a string
+  var isCurrent = !!dataSource && !!currentDataSourceId && String(dataSource.id) === String(currentDataSourceId);
+
+  return SignOutEverywhere.getState({
+    appId: isCurrent && dataSource.usedByApp ? widgetData.appId : undefined,
+    definition: isCurrent ? dataSource.definition : undefined,
+    entryId: entryId,
+    hasChanges: !table || table.hasChanges(),
+    busy: signOutEverywhereBusy || signOutEverywhereSaving
+  });
+}
+
+/**
+ * Show the "Sign out everywhere" button only for a login data source of the
+ * app the manager was opened for, and only enable it for one saved row while
+ * nothing is waiting to be saved. Never throws: it runs inside data loads.
+ * @returns {undefined}
+ */
+function updateSignOutEverywhere() {
+  var state;
+
+  try {
+    state = getSignOutEverywhereState(getSignOutEverywhereEntryId());
+  } catch (e) {
+    state = { visible: false, enabled: false };
+  }
+
+  $('#toolbar [data-sign-out-everywhere]').toggleClass('hidden', !state.visible);
+  $('#toolbar [data-action="sign-out-everywhere"]').prop('disabled', !state.enabled);
+}
+
+/**
+ * Tell "Sign out everywhere" which data source is on screen.
+ * @param {Object} [dataSource] - Data source as loaded, or nothing while none is loaded
+ * @returns {undefined}
+ */
+// eslint-disable-next-line no-unused-vars
+function setSignOutEverywhereDataSource(dataSource) {
+  signOutEverywhereDataSource = dataSource
+    ? {
+      id: dataSource.id,
+      definition: dataSource.definition,
+      hooks: dataSource.hooks,
+      usedByApp: SignOutEverywhere.isUsedByApp(dataSource, widgetData.appId)
+    }
+    : null;
+
+  updateSignOutEverywhere();
+}
+
+/**
+ * Keep the button disabled while the grid is being saved.
+ * @param {Boolean} saving - Whether a save is running
+ * @returns {undefined}
+ */
+function setSignOutEverywhereSaving(saving) {
+  signOutEverywhereSaving = !!saving;
+  updateSignOutEverywhere();
+}
+
 // Toolbar Feature hotSelection structure: [r, c, r2, c2];
 $('#toolbar')
   .on('click', '[data-action="insert-row-before"]', function() {
@@ -1418,6 +1634,50 @@ $('#toolbar')
   })
   .on('click', '[data-action="paste"]', function() {
     openOverlay();
+  })
+  // Read the selection before Handsontable's own mousedown handler clears it
+  .on('mousedown', '[data-action="sign-out-everywhere"]', captureSignOutEverywhereSelection)
+  .on('click', '[data-action="sign-out-everywhere"]', function() {
+    // Read once, for this click only: the snapshot the mousedown took is spent
+    // here, so the button's state and the keyboard path follow the grid from
+    // now on rather than this press
+    var selected = getSignOutEverywhereSelection();
+    var entryId = getSignOutEverywhereEntryId(selected);
+
+    clearSignOutEverywhereSelection();
+
+    // Checked again on click: the state may have moved on since the button was last updated
+    if (!getSignOutEverywhereState(entryId).enabled) {
+      updateSignOutEverywhere();
+
+      return;
+    }
+
+    var rowNumber;
+
+    try {
+      // What the grid shows as the row's header, whatever the sort or row moves
+      rowNumber = hot.getRowHeader(selected.selection[0]);
+    } catch (e) {
+      // The confirmation falls back to "the selected user"
+    }
+
+    signOutEverywhereBusy = true;
+    updateSignOutEverywhere();
+
+    function done() {
+      signOutEverywhereBusy = false;
+      updateSignOutEverywhere();
+    }
+
+    // run() reports its own errors; this only has to clear the busy state
+    SignOutEverywhere.run({
+      Fliplet: Fliplet,
+      appId: widgetData.appId,
+      dataSourceId: signOutEverywhereDataSource.id,
+      entryId: entryId,
+      rowNumber: rowNumber
+    }).then(done, done);
   });
 
 $('#entries [data-toggle="tooltip"]').tooltip({
