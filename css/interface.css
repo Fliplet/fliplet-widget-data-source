@@ -224,6 +224,8 @@ a[data-back] {
 #backdoor {
   display: inline-block;
   margin-bottom: 0;
+  font-size: 20px;
+  letter-spacing: 0.25em;
 }
 
 .show-backdoor a.disabled {
@@ -320,6 +322,10 @@ a[data-back] {
 
 .settings-btns.active {
   display: inline-block;
+}
+
+.settings-save-message {
+  margin-left: 10px;
 }
 
 .no-data-sources-found {
@@ -960,4 +966,15 @@ td.data-source-apps {
   margin-left: 12px;
   color: #9FE3F5;
   text-decoration: underline;
+}
+
+.hide-backdoor.show {
+  display: inline !important;
+}
+
+.reviewer-warning {
+  border-left: 3px solid #f0ad4e;
+  background: #fcf8f2;
+  padding: 8px 12px;
+  margin-top: 10px;
 }

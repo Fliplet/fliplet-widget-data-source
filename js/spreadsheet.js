@@ -561,12 +561,17 @@ function spreadsheet(options) {
     afterColumnResize: function() {
       colWidths = getColWidths();
 
-      // Update column sizes in background
-      return Fliplet.DataSources.getById(currentDataSourceId).then(function(dataSource) {
-        dataSource.definition = dataSource.definition || {};
-        dataSource.definition.columnsWidths = colWidths;
+      var widths = colWidths;
+      var dataSourceId = currentDataSourceId;
 
-        return Fliplet.DataSources.update(currentDataSourceId, { definition: dataSource.definition });
+      // Update column sizes in background. The definition is written whole, so read
+      // it fresh and change only the widths, never writing back a stale copy.
+      return Fliplet.DataSources.getById(dataSourceId, { cache: false, attributes: 'definition' }).then(function(dataSource) {
+        var definition = dataSource.definition || {};
+
+        definition.columnsWidths = widths;
+
+        return Fliplet.DataSources.update(dataSourceId, { definition: definition });
       }).catch(console.error);
     },
     beforeRowMove: function(movedRows) {
