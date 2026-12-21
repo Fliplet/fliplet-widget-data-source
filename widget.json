@@ -38,12 +38,14 @@
 
       "js/history.js",
       "js/grid-sort.js",
+      "js/sign-out-everywhere.js",
       "js/spreadsheet.js",
       "js/preconfigured-rules.js",
       "js/entry-diff.js",
       "js/commit-notice.js",
       "js/projectLinks.js",
       "js/data-source-lifecycle.js",
+      "js/security-rules.js",
       "js/interface.js",
 
       "vendor/jquery-ui.min.css",
