@@ -54,6 +54,8 @@ var selectedTokenId;
 var selectedTokenName;
 var globalTimer;
 var dataSourceIsLive = false;
+var settingsLoadRevision = 0;
+var accessRulesLoaded = false;
 var locale = navigator.language.indexOf('en') === 0 ? navigator.language : 'en';
 
 var DESCRIPTION_APP_UNKNOWN = 'Other...';
@@ -376,10 +378,43 @@ function checkSignOutEverywhereAppUse(dataSource) {
 }
 
 function fetchCurrentDataSourceDetails() {
+  var dataSourceId = currentDataSourceId;
+  var revision = ++settingsLoadRevision;
+  var $saveSettings = $('[save-settings]');
+
+  // Save writes the whole form to currentDataSourceId, so a response that lands
+  // after the user opened another data source must not fill the form
+  function isStale() {
+    return revision !== settingsLoadRevision || dataSourceId !== currentDataSourceId;
+  }
+
+  $saveSettings.prop('disabled', true);
+  hideSettingsMessage();
+
+  // Rules are saved to currentDataSourceId too, so drop the previous source's
+  // until this source's rules arrive
+  accessRulesLoaded = false;
+  currentDataSourceRules = null;
+  currentFinalRules = null;
+  selectedTokenId = '';
+  filteredDataSources = [];
+  $('#specific-token-filter').addClass('hidden');
+  $('#save-rules').addClass('hidden disabled');
+
   definitionEditor.setValue('');
   hooksEditor.setValue('');
+  $('#reviewer-accounts').val('');
+  // The reviewer code belongs to one data source, so never carry it over
+  $('#backdoor').text('');
+  $('.show-backdoor').removeClass('hidden');
+  $('.show-backdoor a').removeClass('disabled').text('Show code');
+  $('.hide-backdoor, .backdoor-code').removeClass('show');
 
-  return Fliplet.DataSources.getById(currentDataSourceId, { cache: false }).then(function(dataSource) {
+  return Fliplet.DataSources.getById(dataSourceId, { cache: false }).then(function(dataSource) {
+    if (isStale()) {
+      return;
+    }
+
     $settings.find('#id').html(dataSource.id);
     $settings.find('[name="name"]').val(dataSource.name);
 
@@ -405,7 +440,34 @@ function fetchCurrentDataSourceDetails() {
     if (dataSource.hooks) {
       hooksEditor.setValue(JSON.stringify(dataSource.hooks, null, 2));
     }
+
+    var reviewerAccounts = _.get(dataSource, 'definition.reviewerAccounts');
+
+    $('#reviewer-accounts').val(Array.isArray(reviewerAccounts) ? reviewerAccounts.join('\n') : '');
+    $saveSettings.prop('disabled', false);
+
+    accessRulesLoaded = true;
+    $('#save-rules').removeClass('disabled');
+
+    // The rules tab may have been opened while loading
+    if ($('#access-rules').hasClass('active')) {
+      $('#show-access-rules').click();
+    }
+  }, function(error) {
+    if (!isStale()) {
+      $saveSettings.prop('disabled', false);
+    }
+
+    return Promise.reject(error);
   });
+}
+
+function showSettingsMessage(html) {
+  $('[data-settings-message]').html(html).removeClass('hidden');
+}
+
+function hideSettingsMessage() {
+  $('[data-settings-message]').addClass('hidden').html('');
 }
 
 function fetchCurrentDataSourceUsers() {
@@ -831,12 +893,16 @@ function saveCurrentData() {
 
   var widths = trimColumns(table.getColWidths());
 
-  // Update column sizes in background
-  Fliplet.DataSources.getById(currentDataSourceId).then(function(dataSource) {
-    dataSource.definition = dataSource.definition || {};
-    dataSource.definition.columnsWidths = widths;
+  var widthsDataSourceId = currentDataSourceId;
 
-    return Fliplet.DataSources.update(currentDataSourceId, { definition: dataSource.definition });
+  // Update column sizes in background. The definition is written whole, so read
+  // it fresh and change only the widths, never writing back a stale copy.
+  Fliplet.DataSources.getById(widthsDataSourceId, { cache: false, attributes: 'definition' }).then(function(dataSource) {
+    var definition = dataSource.definition || {};
+
+    definition.columnsWidths = widths;
+
+    return Fliplet.DataSources.update(widthsDataSourceId, { definition: definition });
   }).catch(console.error);
 
   currentDataSourceUpdatedAt = TD(new Date(), { format: 'lll', locale: locale });
@@ -1867,6 +1933,13 @@ $('#app')
   .on('click', '[save-settings]', function() {
     $('form[data-settings]').submit();
   })
+  .on('click', '[data-settings-reload]', function(event) {
+    event.preventDefault();
+
+    fetchCurrentDataSourceDetails().catch(function(error) {
+      showSettingsMessage('Settings couldn\'t be reloaded. ' + _.escape(Fliplet.parseError(error)));
+    });
+  })
   .on('click', '[data-browse-source]', function(event) {
     event.preventDefault();
 
@@ -2087,6 +2160,11 @@ $('#app')
   .on('submit', 'form[data-settings]', function(event) {
     event.preventDefault();
 
+    // Save stays disabled until the open data source's settings have loaded
+    if ($('[save-settings]').prop('disabled')) {
+      return;
+    }
+
     var name = $settings.find('#name').val().trim();
 
     if (!name) {
@@ -2097,6 +2175,8 @@ $('#app')
 
     var bundle = $('#bundle-online').is(':checked') ? false : true;
     var definition = definitionEditor.getValue();
+    var submittedDefinitionText = definition;
+    var submittedReviewersText = $('#reviewer-accounts').val();
     var hooks = hooksEditor.getValue();
 
     $settings.find('#name').parents(':eq(1)').removeClass('has-error');
@@ -2110,6 +2190,28 @@ $('#app')
       });
 
       return;
+    }
+
+    if (definition === null) {
+      definition = {};
+    }
+
+    if (typeof definition !== 'object' || Array.isArray(definition)) {
+      Fliplet.Navigate.popup({
+        popupTitle: 'Invalid settings',
+        popupMessage: 'Definition must be a JSON object'
+      });
+
+      return;
+    }
+
+    // The reviewer field wins over any reviewerAccounts typed in the definition JSON
+    var reviewerAccounts = _.uniq(_.compact(_.map($('#reviewer-accounts').val().split(/[\n,;]+/), _.trim)));
+
+    if (reviewerAccounts.length) {
+      definition.reviewerAccounts = reviewerAccounts;
+    } else {
+      delete definition.reviewerAccounts;
     }
 
     try {
@@ -2159,26 +2261,97 @@ $('#app')
       return;
     }
 
-    Fliplet.DataSources.update({
-      id: currentDataSourceId,
-      name: name,
-      bundle: bundle,
-      definition: definition,
-      hooks: hooks
-    })
-      .then(function() {
-        // Update name on UI
-        $('.editing-data-source-name').text(name);
+    var dataSourceId = currentDataSourceId;
+    var loadRevision = settingsLoadRevision;
+    var loadedDefinition = currentDataSourceDefinition || {};
 
-        // Return to parent widget if in overlay
-        if (widgetData.context === 'overlay') {
-          Fliplet.Studio.emit('close-overlay');
+    function isSameLoad() {
+      return loadRevision === settingsLoadRevision && dataSourceId === currentDataSourceId;
+    }
+
+    hideSettingsMessage();
+
+    // The API replaces the whole definition, so check nobody else changed it
+    // since this form loaded, or their changes (e.g. reviewer accounts) would be lost
+    Fliplet.DataSources.getById(dataSourceId, { cache: false, attributes: 'definition' })
+      .then(function(latest) {
+        var storedDefinition = (latest && latest.definition) || {};
+
+        // Not someone else's change: the grid saves column widths in the background,
+        // this editor's included, and the server sets hasScryptPasswords itself
+        // (and keeps it on save)
+        var ignoredKeys = ['columnsWidths', 'hasScryptPasswords'];
+
+        if (!_.isEqual(_.omit(storedDefinition, ignoredKeys), _.omit(loadedDefinition, ignoredKeys))) {
+          if (isSameLoad()) {
+            showSettingsMessage('This data source was changed by someone else. <a href="#" data-settings-reload>Reload</a> to see the latest settings; your unsaved changes here will be lost.');
+          }
 
           return;
         }
 
-        // Go to entries
-        $('[aria-controls="entries"]').click();
+        // Keep the stored widths unless they were edited in the definition field
+        if (_.isEqual(definition.columnsWidths, loadedDefinition.columnsWidths)) {
+          if (storedDefinition.columnsWidths === undefined) {
+            delete definition.columnsWidths;
+          } else {
+            definition.columnsWidths = storedDefinition.columnsWidths;
+          }
+        }
+
+        return Fliplet.DataSources.update({
+          id: dataSourceId,
+          name: name,
+          bundle: bundle,
+          definition: definition,
+          hooks: hooks
+        })
+          .then(function() {
+            // The API normalizes the definition it stores, so compare the next
+            // save against the stored copy rather than what was sent
+            return Fliplet.DataSources.getById(dataSourceId, { cache: false, attributes: 'definition' })
+              .then(function(saved) {
+                return (saved && saved.definition) || {};
+              }, function() {
+                // Already saved; at worst the next save is refused as a change by someone else
+                return definition;
+              });
+          })
+          .then(function(savedDefinition) {
+            if (!isSameLoad()) {
+              return;
+            }
+
+            currentDataSourceDefinition = savedDefinition;
+
+            // Leave edits typed while the save was running in the editor
+            if (definitionEditor.getValue() === submittedDefinitionText) {
+              definitionEditor.setValue(JSON.stringify(savedDefinition, null, 2));
+            }
+
+            // Same for the reviewer list, so it matches what the next save compares against
+            if ($('#reviewer-accounts').val() === submittedReviewersText) {
+              $('#reviewer-accounts').val(Array.isArray(savedDefinition.reviewerAccounts) ? savedDefinition.reviewerAccounts.join('\n') : '');
+            }
+
+            // Update name on UI
+            $('.editing-data-source-name').text(name);
+
+            // Return to parent widget if in overlay
+            if (widgetData.context === 'overlay') {
+              Fliplet.Studio.emit('close-overlay');
+
+              return;
+            }
+
+            // Go to entries
+            $('[aria-controls="entries"]').click();
+          });
+      })
+      .catch(function(error) {
+        if (isSameLoad()) {
+          showSettingsMessage('Settings weren\'t saved. ' + _.escape(Fliplet.parseError(error)));
+        }
       });
   })
   .on('input', '.search', function() {
@@ -2210,19 +2383,25 @@ $('#app')
 
     $(this).addClass('disabled').text('Getting code...');
 
-    Fliplet.API.request('v1/data-sources/' + currentDataSourceId + '/validation-code')
+    var requestedDataSourceId = currentDataSourceId;
+
+    Fliplet.API.request('v1/data-sources/' + requestedDataSourceId + '/validation-code')
       .then(function(result) {
+        // Another data source was opened while this request was in flight
+        if (requestedDataSourceId !== currentDataSourceId) {
+          return;
+        }
+
         if (result.code) {
-          $settings.find('#backdoor').html(result.code);
-          $settings.find('#backdoor-eg').html(result.code);
+          $settings.find('#backdoor').text(result.code);
           $('.show-backdoor').addClass('hidden');
-          $('.show-backdoor a').removeClass('disabled').text('Show bypass code');
+          $('.show-backdoor a').removeClass('disabled').text('Show code');
           $('.hide-backdoor').addClass('show');
           $('.backdoor-code').addClass('show');
         }
       })
       .catch(function() {
-        $('.show-backdoor a').removeClass('disabled').text('Show bypass code');
+        $('.show-backdoor a').removeClass('disabled').text('Show code');
       });
   })
   .on('click', '#hide-backdoor', function(event) {
@@ -2847,6 +3026,12 @@ $('#show-access-rules').click(function() {
   $tbody.html('');
   $accessRulesList.css('opacity', 0.5);
 
+  if (!accessRulesLoaded) {
+    $('#add-rules-dropdown, .managed-data-source-rules, .empty-data-source-rules, #access-rules-list table').addClass('hidden');
+
+    return;
+  }
+
   var shownRules = SecurityRules.show(currentDataSourceRules, currentFinalRules);
 
   currentDataSourceRules = shownRules.rules;
@@ -2877,7 +3062,14 @@ $('#show-access-rules').click(function() {
     }
   }
 
+  var renderRevision = settingsLoadRevision;
+
   getApps.then(function(apps) {
+    // A newer data source may have started loading while the apps were fetched
+    if (!accessRulesLoaded || renderRevision !== settingsLoadRevision) {
+      return;
+    }
+
     (selectedTokenId ? filteredDataSources : currentDataSourceRules).forEach(function(rule, index) {
       var tpl = Fliplet.Widget.Templates['templates.accessRule'];
 
@@ -3294,6 +3486,11 @@ function markDataSourceRulesUIWithChanges() {
 function updateDataSourceRules() {
   var $saveButton = $('#save-rules');
   var buttonLabel = $saveButton.html();
+
+  // Never write rules before the open data source's own rules have loaded
+  if (!accessRulesLoaded) {
+    return Promise.resolve();
+  }
 
   $saveButton.html('Saving...').addClass('disabled');
 
