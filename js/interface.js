@@ -1,4 +1,4 @@
-/* global EntryDiff, CommitNotice, SignOutEverywhere, setSignOutEverywhereDataSource, ProjectLinks, DataSourceLifecycle */
+/* global EntryDiff, CommitNotice, SignOutEverywhere, setSignOutEverywhereDataSource, ProjectLinks, DataSourceLifecycle, SecurityRules */
 var $initialSpinnerLoading = $('.spinner-holder');
 var $contents = $('#contents');
 var $sourceContents = $('#source-contents');
@@ -57,10 +57,6 @@ var dataSourceIsLive = false;
 var locale = navigator.language.indexOf('en') === 0 ? navigator.language : 'en';
 
 var DESCRIPTION_APP_UNKNOWN = 'Other...';
-
-var defaultAccessRules = [
-  { type: ['select', 'insert', 'update', 'delete'], allow: 'all' }
-];
 
 var getApps = Fliplet.Apps.get().then(function(apps) {
   return _.sortBy(apps, function(app) {
@@ -2486,7 +2482,8 @@ $('body').on('click', '[data-preconfigured]', function(event) {
   var rule = preconfiguredRules[idx];
 
   rule.rules.forEach(function(newRule) {
-    currentDataSourceRules.push(newRule);
+    // A copy, so toggling or editing it never changes the preset
+    currentDataSourceRules.push(_.cloneDeep(newRule));
   });
 
   markDataSourceRulesUIWithChanges();
@@ -2850,9 +2847,10 @@ $('#show-access-rules').click(function() {
   $tbody.html('');
   $accessRulesList.css('opacity', 0.5);
 
-  if (!currentDataSourceRules) {
-    currentDataSourceRules = defaultAccessRules;
-  }
+  var shownRules = SecurityRules.show(currentDataSourceRules, currentFinalRules);
+
+  currentDataSourceRules = shownRules.rules;
+  currentFinalRules = shownRules.finalRules;
 
   currentDataSourceRules.forEach(function(rule) {
     // Rules are enabled by default
@@ -3202,18 +3200,8 @@ $('[data-save-rule]').click(function(event) {
 
   var isAddingRule = $('#configure-rule').find('.modal-title').text().indexOf('Add ') === 0;
 
-  if (currentDataSourceRuleIndex === undefined) {
-    currentDataSourceRules.push(rule);
-  } else {
-    currentDataSourceRules[currentDataSourceRuleIndex] = rule;
-
-    // For Edit security rule to retain new changes in final rule
-    if (!isAddingRule || widgetData.context === 'overlay') {
-      currentFinalRules[currentDataSourceRuleIndex] = rule;
-    }
-
-    currentDataSourceRuleIndex = undefined;
-  }
+  SecurityRules.put(currentDataSourceRules, currentFinalRules, rule, currentDataSourceRuleIndex, isAddingRule);
+  currentDataSourceRuleIndex = undefined;
 
   if (rule.allow && rule.allow.tokens) {
     getFilteredSpecificTokenList();
