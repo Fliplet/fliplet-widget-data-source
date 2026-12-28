@@ -44,6 +44,7 @@
       "js/commit-notice.js",
       "js/projectLinks.js",
       "js/data-source-lifecycle.js",
+      "js/hook-destinations.js",
       "js/interface.js",
 
       "vendor/jquery-ui.min.css",
