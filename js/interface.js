@@ -1,4 +1,4 @@
-/* global EntryDiff, CommitNotice, ProjectLinks, DataSourceLifecycle */
+/* global EntryDiff, CommitNotice, ProjectLinks, DataSourceLifecycle, HookDestinations */
 var $initialSpinnerLoading = $('.spinner-holder');
 var $contents = $('#contents');
 var $sourceContents = $('#source-contents');
@@ -88,6 +88,87 @@ $('[data-app-source]').text('Show ' + appLabel + '\'s data sources');
 var hooksEditor = CodeMirror.fromTextArea($('#hooks')[0], {
   lineNumbers: true,
   mode: 'javascript'
+});
+
+var hookPreview;
+var hookSource;
+var hookRevision = 0;
+var $hookFeedback = $('#hooks-feedback');
+
+function activeHookSession() {
+  if (hookPreview && hookSource && Number(hookSource.id) === Number(currentDataSourceId)
+    && Number(Fliplet.Env.get('organizationId')) === hookPreview.organizationId
+    && (!hookSource.organizationId || Number(hookSource.organizationId) === hookPreview.organizationId)) {
+    return hookPreview;
+  }
+}
+
+function showHookFeedback(message, tone) {
+  $hookFeedback.removeClass('alert-info alert-warning alert-danger')
+    .addClass('alert-' + (tone || 'info')).toggleClass('hidden', !message)
+    .attr('role', tone === 'danger' ? 'alert' : 'status').text(message || '');
+}
+
+async function refreshHookPolicy() {
+  var session = activeHookSession();
+  var source = hookSource;
+  var revision = ++hookRevision;
+
+  $('#hooks-preview').toggleClass('hidden', !session || !session.policy);
+  showHookFeedback();
+
+  if (!session || !session.policy) {
+    return;
+  }
+
+  var hosts = await HookDestinations.destinations(source.hooks);
+
+  if (revision !== hookRevision || session !== activeHookSession() || source !== hookSource) {
+    return;
+  }
+
+  var draft;
+
+  try {
+    draft = JSON.parse(hooksEditor.getValue());
+  } catch (error) {
+    return; // The existing settings form handles JSON syntax errors on submit.
+  }
+
+  if (_.isEqual(draft, source.hooks)) {
+    showHookFeedback(HookDestinations.check(hosts, session.policy), 'warning');
+  }
+}
+
+async function previewHookEdits(hooks, session) {
+  var revision = ++hookRevision;
+
+  showHookFeedback('Checking webhook destinations…');
+
+  var hosts = await HookDestinations.destinations(hooks);
+
+  if (revision !== hookRevision || session !== activeHookSession()) {
+    return;
+  }
+
+  var error = HookDestinations.check(hosts, session.policy);
+
+  showHookFeedback(error ? 'Changes not saved. ' + error : 'The edited hooks passed the local destination check. No changes were saved.', error ? 'danger' : 'info');
+  $hookFeedback[0].scrollIntoView({ block: 'nearest' });
+}
+
+window.addEventListener('message', function(event) {
+  var preview = HookDestinations.readPolicy(event, window.parent, document.referrer, location.hostname, Fliplet.Env.get('organizationId'));
+
+  if (preview) {
+    hookPreview = preview;
+    refreshHookPolicy();
+  }
+});
+
+hooksEditor.on('change', function() {
+  hookRevision++;
+  showHookFeedback();
 });
 
 var definitionEditor = CodeMirror.fromTextArea($('#definition')[0], {
@@ -358,10 +439,16 @@ function renderError(options) {
 }
 
 function fetchCurrentDataSourceDetails() {
+  hookSource = null;
+  refreshHookPolicy();
   definitionEditor.setValue('');
   hooksEditor.setValue('');
 
   return Fliplet.DataSources.getById(currentDataSourceId, { cache: false }).then(function(dataSource) {
+    if (Number(dataSource.id) !== Number(currentDataSourceId)) {
+      return;
+    }
+
     $settings.find('#id').html(dataSource.id);
     $settings.find('[name="name"]').val(dataSource.name);
 
@@ -385,6 +472,13 @@ function fetchCurrentDataSourceDetails() {
     if (dataSource.hooks) {
       hooksEditor.setValue(JSON.stringify(dataSource.hooks, null, 2));
     }
+
+    hookSource = {
+      id: dataSource.id,
+      organizationId: dataSource.organizationId,
+      hooks: Array.isArray(dataSource.hooks) ? dataSource.hooks : []
+    };
+    refreshHookPolicy();
   });
 }
 
@@ -2130,6 +2224,17 @@ $('#app')
       return;
     }
 
+    var session = activeHookSession();
+
+    // Always stop the native save synchronously, even while path comparisons are pending.
+    if (session && HookDestinations.shouldPreview(hookSource.hooks, hooks, session.policy, _.isEqual)) {
+      previewHookEdits(hooks, session);
+
+      return;
+    }
+
+    var savedSource = hookSource;
+
     Fliplet.DataSources.update({
       id: currentDataSourceId,
       name: name,
@@ -2138,6 +2243,11 @@ $('#app')
       hooks: hooks
     })
       .then(function() {
+        if (savedSource && savedSource === hookSource) {
+          hookSource = Object.assign({}, savedSource, { hooks: hooks });
+          refreshHookPolicy();
+        }
+
         // Update name on UI
         $('.editing-data-source-name').text(name);
 
